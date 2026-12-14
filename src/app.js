@@ -218,7 +218,7 @@
     const ok = sum === total;
     return `<span class="${ok ? "" : "calc-na"}">전체 ${fmtNU(total, unit || "대")} = ${DIMS.bseg.map((n, i) => `${esc(n)} ${fmtN(parts[i])}`).join(" + ")}${ok ? "" : ` (합계 ${fmtN(sum)} 불일치)`}</span>`;
   }
-  const SEG_NOTE = HAS_SEG ? `세그먼트: STO = 제1·2종 근린생활시설, 단독주택 중 다가구주택(다세대주택 코드가 생기면 포함) · APT = 공동주택 중 ${SEG_INFO.apt_min_above_floors || 6}층 이상(설치 CSV 운행지상층수, 설치 API는 운행층수) · APT外 = 그 밖에 용도가 확인된 건물 · 확인 필요 = 원천 공동주택 소분류에 다세대 구분이 없어 5층 이하 공동주택을 가를 수 없거나 층수·용도가 없는 승강기` : "";
+  const SEG_NOTE = HAS_SEG ? `세그먼트: STO = 건물당 호기수 ${SEG_INFO.sto_max_units || 2}대 이하 그리고 정격속도 ${SEG_INFO.sto_max_speed_mmin || 105}m/min 이하(용도 무관) · APT = 나머지 중 공동주택 · APT外 = 나머지 중 그 밖에 용도가 확인된 건물 · 확인 필요 = 속도·건물 주소가 없어 STO 여부를 모르거나 용도가 없는 승강기 · 호기수는 기준일 설치 스냅샷의 같은 건물 주소 대수(설치 API 월은 신규 호기 포함)` : "";
   const segBtn = () => (HAS_SEG ? `<div class="seg">${[["seg", "세그먼트"], ["btype", "상세 용도"]].map(([k, l]) => `<button data-btview="${k}" class="${local.btView === k ? "on" : ""}">${l}</button>`).join("")}</div>` : "");
   const SEG_VIEW = () => HAS_SEG && local.btView === "seg";
   // 세그먼트별 당기 vs 비교 기간 막대 (이벤트 큐브). 반환: 당기 Map(세그먼트 → 대수)

@@ -1,11 +1,11 @@
 # HANDOFF
 
 ## 현재 상태 (2026-12-14 저녁, Claude) · 건물용도별 물량 세그먼트 (V0.6·V0.7)
-- 세그먼트 `APT / APT外 / STO / 확인 필요`: 매핑 `config/building_segment_mapping.csv`, 판정 `build_live_data.building_segment()`, 큐브 차원 `bseg`(events·base 끝 열), `metadata.building_segment`, recon `building_segment`
-- 공동주택 소분류에 다세대 코드가 없어 운행지상층수 ≥ 6 → APT, 5층 이하·층수 없음 → 확인 필요 (층수 기준 Frank 결정 대기). 설치 API는 운행층수 사용
+- 세그먼트 `APT / APT外 / STO / 확인 필요` (Frank 12-14 정정 기준): STO = 건물당 호기수 ≤2 그리고 정격속도 ≤105 m/min, 나머지 중 공동주택 = APT, 그 밖 = APT外. 건물 키 = 주소(괄호 제외), 호기수 = 스냅샷 폐지 제외 대수(+API 신규 ID)
+- 구현: 매핑 `config/building_segment_mapping.csv`, `build_live_data.building_key()/building_segment()`, 큐브 차원 `bseg`(events·base 끝 열), `metadata.building_segment`, recon `building_segment`
 - API 별칭 `기타(육교, 지하도 등)` 매핑 추가 → 2026-07 btype 미상 1대가 기타로
 - 화면: NI `건물용도별 NI`, RM·MOD `건물용도별 잠재`(세그먼트/상세 용도 전환)·`세그먼트별 RM 실적`, Competitor 히트맵(전환)·`세그먼트별 잠재 × 설치 제조사`, 필터 `건물용도 세그먼트`. 선택 상세는 btype 유지
-- 검증: `tests/test_building_segment.py` ALL MATCH(운행중 836,876 · 7월 NI 1,397/RM 1,219/M kit 785), `tests/ui_segment.js` ALL MATCH(필터 8종, 콘솔 오류 0), test_v02_reconcile·test_contract_v03(bseg 열 반영)·ui_consistency 일치. 대조표 `docs/BUILDING_SEGMENT_RECONCILIATION.md`
+- 검증: `tests/test_building_segment.py` ALL MATCH(운행중 836,876 = APT 349,774 + APT外 136,824 + STO 350,274 + 확인 필요 4 · 7월 NI 1,397/RM 1,219/M kit 785), `tests/ui_segment.js` ALL MATCH(필터 8종, 콘솔 오류 0), test_v02_reconcile·test_contract_v03(bseg 열 반영)·ui_consistency 일치. 대조표 `docs/BUILDING_SEGMENT_RECONCILIATION.md`
 - 재빌드 명령은 아래 V0.7 명령 그대로
 
 ## 현재 상태 (2026-12-14 밤, Claude) · V0.4 RM 검수 후속 + MOD 화면 명세

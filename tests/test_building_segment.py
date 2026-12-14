@@ -27,34 +27,38 @@ def check(name, ok, detail=""):
 
 
 # ---- 1) 판정 사례 ----
+# STO = 건물당 호기수 ≤ 2 그리고 속도 ≤ 105 m/min (용도 무관). 나머지 중 공동주택 = APT, 그 밖의 확인된 용도 = APT外
 cases = [
-    # (대, 소, 층수, 기대 세그먼트, 기대 사유)
-    ("공동주택", "다세대주택", "4", "STO", "코드 확정"),          # 공동주택 내 다세대 (원천 미관측 · 예비 코드)
-    ("단독주택", "다가구주택", "5", "STO", "코드 확정"),          # 단독주택 내 다가구
-    ("제1종근린생활시설", "기타", "3", "STO", "코드 확정"),
-    ("제2종근린생활시설", "공연장(극장 음악당 등)", "7", "STO", "코드 확정"),
-    ("공동주택", "분양", "15", "APT", "공동주택 6층 이상"),         # 일반 공동주택
-    ("공동주택", "공공임대(LH공사 시영 SH공사 등)", "6", "APT", "공동주택 6층 이상"),
-    ("공동주택", "분양", "5", "확인 필요", "공동주택 5층 이하"),     # 필로티+4층 다세대 가능
-    ("공동주택", "기타", "", "확인 필요", "공동주택 층수 없음"),
-    ("단독주택", "단독주택", "3", "APT外", "코드 확정"),
-    ("단독주택", "다중주택", "4", "APT外", "코드 확정"),
-    ("업무시설", "기타", "20", "APT外", "코드 확정"),             # 기타 확인된 용도
-    ("기타", "기타(육교, 지하도 등)", "2", "APT外", "코드 확정"),   # 설치정보 API 별칭
-    ("", "", "10", "확인 필요", "용도 결측"),                     # 미상
-    ("오피스텔", "기타", "10", "확인 필요", "용도 미매핑"),
+    # (대, 소, 호기수, 속도 m/min, 기대 세그먼트, 기대 사유)
+    ("공동주택", "분양", 2, 60, "STO", "STO 조건 충족"),                 # 소규모 공동주택(다세대형)도 STO
+    ("단독주택", "다가구주택", 1, 60, "STO", "STO 조건 충족"),
+    ("제1종근린생활시설", "기타", 2, 105, "STO", "STO 조건 충족"),         # 경계값 105 포함
+    ("제2종근린생활시설", "기타", 3, 60, "APT外", "그 밖의 확인된 용도"),   # 호기수 3 → STO 아님
+    ("제2종근린생활시설", "기타", 1, 120, "APT外", "그 밖의 확인된 용도"),  # 속도 초과 → STO 아님
+    ("공동주택", "분양", 40, 150, "APT", "공동주택"),                     # 일반 공동주택
+    ("공동주택", "공공임대(LH공사 시영 SH공사 등)", 2, 150, "APT", "공동주택"),
+    ("업무시설", "기타", 6, 150, "APT外", "그 밖의 확인된 용도"),          # 기타 확인된 용도
+    ("기타", "기타(육교, 지하도 등)", 4, 60, "APT外", "그 밖의 확인된 용도"),  # 설치정보 API 별칭
+    ("공동주택", "분양", 2, None, "확인 필요", "STO 판정 불가 · 속도 없음"),
+    ("공동주택", "분양", 9, None, "APT", "공동주택"),                     # 호기수 > 2면 속도 없어도 STO 아님
+    ("업무시설", "기타", None, 60, "확인 필요", "STO 판정 불가 · 건물 주소 없음"),
+    ("", "", 5, 60, "확인 필요", "용도 결측"),                           # 미상
+    ("", "", 1, 60, "STO", "STO 조건 충족"),                              # 용도가 없어도 STO 조건은 판정
+    ("오피스텔", "기타", 10, 60, "확인 필요", "용도 미매핑"),
 ]
-seg, why = B.building_segment([c[0] for c in cases], [c[1] for c in cases], [c[2] for c in cases])
-for c, s, w in zip(cases, seg, why):
-    check(f"판정 {c[0] or '(결측)'}/{c[1] or '(결측)'}/{c[2] or '-'}층 → {c[3]}", B.SEG_LABELS[s] == c[3] and B.SEG_REASONS[w] == c[4],
-          (B.SEG_LABELS[s], B.SEG_REASONS[w]))
+seg, why = B.building_segment([c[0] for c in cases], [c[1] for c in cases], [c[2] for c in cases], [c[3] for c in cases])
+for c, s_, w in zip(cases, seg, why):
+    check(f"판정 {c[0] or '(결측)'}/{c[1] or '(결측)'}/{c[2]}대/{c[3]} → {c[4]}", B.SEG_LABELS[s_] == c[4] and B.SEG_REASONS[w] == c[5],
+          (B.SEG_LABELS[s_], B.SEG_REASONS[w]))
+key = B.building_key(["서울특별시 마포구 창전로 35  (창전동)", "서울특별시 마포구 창전로 35 (창전동, 래미안)", ""])
+check("건물 키: 괄호·공백 정규화", key[0] == key[1] == "서울특별시 마포구 창전로 35" and key[2] == "", list(key))
 
 # ---- 2) 원천 조합이 모두 매핑에 있는지 ----
 segmap = pd.read_csv(P("config", "building_segment_mapping.csv"), dtype=str, keep_default_na=False, encoding="utf-8-sig")
 btmap = pd.read_csv(P("config", "building_type_mapping.csv"), dtype=str, keep_default_na=False, encoding="utf-8-sig")
 keys = set(zip(segmap["건물용도(대)"], segmap["건물용도(소)"]))
 check("세그먼트 매핑 ⊇ 건물용도 매핑", set(zip(btmap["건물용도(대)"], btmap["건물용도(소)"])) <= keys)
-check("세그먼트 값", set(segmap["세그먼트"]) <= {"APT", "APT外", "STO", "공동주택(층수)"}, set(segmap["세그먼트"]))
+check("비STO 세그먼트 값", set(segmap["비STO 세그먼트"]) <= {"APT", "APT外"}, set(segmap["비STO 세그먼트"]))
 api = P("data", "api_staging", "install_records.csv.gz")
 if os.path.exists(api):
     A = pd.read_csv(api, dtype=str, keep_default_na=False)
@@ -75,13 +79,14 @@ else:
     check("원천 조합별 합 = 운행중", sum(r["units"] for r in srcs) == 836876)
     check("운행중 용도 미매핑 0", "용도 미매핑" not in R["running_check_by_reason"], R["running_check_by_reason"])
     check("확인 필요 = 사유 합", sum(R["running_check_by_reason"].values()) == run["확인 필요"], R["running_check_by_reason"])
-    # 대표 사례 원천 → 세그먼트
+    # 대표 사례: 원천 조합별 세그먼트 구성
     def seg_of(a, b):
         return {r["segment"] for r in srcs if r["대"] == a and r["소"] == b}
-    check("단독주택>다가구주택 = STO", seg_of("단독주택", "다가구주택") == {"STO"})
-    check("제1·2종 근린 = STO", seg_of("제1종근린생활시설", "기타") == {"STO"} and seg_of("제2종근린생활시설", "기타") == {"STO"})
-    check("공동주택>분양 = APT/확인 필요", seg_of("공동주택", "분양") == {"APT", "확인 필요"})
-    check("업무시설>기타 = APT外", seg_of("업무시설", "기타") == {"APT外"})
+    check("공동주택>분양 = APT·STO(·확인 필요)", {"APT", "STO"} <= seg_of("공동주택", "분양") and "APT外" not in seg_of("공동주택", "분양"))
+    check("단독주택>다가구주택 ⊂ STO·APT外", seg_of("단독주택", "다가구주택") <= {"STO", "APT外", "확인 필요"})
+    check("업무시설>기타에 APT 없음", "APT" not in seg_of("업무시설", "기타"))
+    us = R["running_units_speed"]
+    check("STO = 호기수≤2·속도≤105", us["호기수 ≤2 · 속도 ≤105"] == run["STO"], (us, run["STO"]))
     # 7월 (V0.7 검산 기준)
     jul = R["events_by_month_recent"].get("2026-07")
     if jul:
@@ -105,12 +110,11 @@ else:
         if ym is None or D["ym"][i] != ym:
             continue
         bt, sg = K["btype"][D["btype"][i]], K["bseg"][D["bseg"][i]]
-        if bt in ("제1종근린생활시설", "제2종근린생활시설") and sg != "STO": bad += D["n"][i]
-        elif bt == "공동주택" and sg not in ("APT", "확인 필요", "STO"): bad += D["n"][i]
-        elif bt == "단독주택" and sg not in ("STO", "APT外"): bad += D["n"][i]
-        elif bt == "미상" and sg != "확인 필요": bad += D["n"][i]
-        elif bt not in ("제1종근린생활시설", "제2종근린생활시설", "공동주택", "단독주택", "미상") and sg != "APT外": bad += D["n"][i]
-    check("2026-07 이벤트 건물용도↔세그먼트 일관", bad == 0, bad)
+        sp = K["speed"][D["speed"][i]]
+        if sg == "STO" and sp not in ("60 이하", "60 초과~105 이하"): bad += D["n"][i]       # STO는 속도 ≤105만
+        elif sg == "APT" and bt != "공동주택": bad += D["n"][i]                           # APT는 공동주택만
+        elif sg == "APT外" and bt in ("공동주택", "미상"): bad += D["n"][i]
+    check("2026-07 이벤트 건물용도·속도↔세그먼트 일관", bad == 0, bad)
     api_info = json.load(open(rec, encoding="utf-8")).get("api_install", {})
     src = (api_info.get("inspect_mkit") or {}).get("attr_source")
     if src:

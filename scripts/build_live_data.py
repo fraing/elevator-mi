@@ -46,6 +46,7 @@ COL = {
     "status": ["승강기상태", "운행상태"], "maker": "제조업체", "maint": "유지관리업체",
     "sido": "시도", "sigungu": "시군구", "bt_l": "건물용도(대)", "bt_s": "건물용도(소)",
     "etype": ["승강기종류", "승강기 종류", "종류"], "speed": "정격속도", "floors": "운행층수",
+    "above": ["운행지상층수"],
     "load": ["적재하중", "적재하중(kg)", "정격하중"],
     "ekind": ["승강기구분"],
     "itype": "검사종류", "isub": "설치수시구분", "attempt": "검사차수", "result": "검사결과", "idate": "검사일자",
@@ -69,6 +70,10 @@ ARCHIVE_FLOOR = "2018-01-01"   # 공개 검사 파일 관측창 하한
 # 프로젝트 제품 범위 (2026-12-11 Frank 확정): 승강기구분 또는 승강기종류가 정확히 이 값이면 제외
 EXCLUDED_PRODUCTS = {"에스컬레이터", "무빙워크"}
 TOP_MAKERS = 8
+# 건물용도별 물량 세그먼트 (V0.6·V0.7, 2026-12-14 Frank 요청): 판정 우선순위 STO → APT → APT外, 판정 불가는 확인 필요
+SEG_LABELS = ["APT", "APT外", "STO", "확인 필요"]
+APT_MIN_ABOVE_FLOORS = 6   # 공동주택: 운행지상층수 ≥ 6 → APT (주택 5개 층 이상 = 법정 아파트), 그 밖은 다세대·연립 구분 불가 → 확인 필요
+SEG_REASONS = ["코드 확정", "공동주택 6층 이상", "공동주택 5층 이하", "공동주택 층수 없음", "용도 결측", "용도 미매핑"]
 TOP_MAINT = 10
 
 
@@ -162,6 +167,33 @@ def map_names(raw, mapping, quality, label):
 
 
 # ---------- 구간 ----------
+def building_segment(bt_l, bt_s, above_floors):
+    """건물용도 대·소분류(+공동주택은 운행지상층수) → (세그먼트 인덱스, 사유 인덱스) 배열.
+    - config/building_segment_mapping.csv의 (대, 소) 정확 일치(앞뒤 공백 제거). 세그먼트 'STO'·'APT'·'APT外'는 코드로 확정.
+    - '공동주택(층수)': 원천 공동주택 소분류(분양·공공임대·민영임대·기타)에 다세대 구분이 없어 층수로 본다.
+      운행지상층수 ≥ APT_MIN_ABOVE_FLOORS → APT, 그 미만 → 확인 필요(다세대·연립 구분 불가), 층수 없음 → 확인 필요.
+    - 대·소분류가 모두 비면 '용도 결측', 매핑에 없는 조합은 '용도 미매핑'으로 확인 필요."""
+    m = pd.read_csv(os.path.join(CFG, "building_segment_mapping.csv"), dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    smap = {(a.strip(), b.strip()): v.strip() for a, b, v in zip(m["건물용도(대)"], m["건물용도(소)"], m["세그먼트"])}
+    L = pd.Series(bt_l).fillna("").astype(str).str.strip().to_numpy()
+    Sx = pd.Series(bt_s).fillna("").astype(str).str.strip().to_numpy()
+    fl = pd.to_numeric(pd.Series(above_floors).astype(str).str.strip().str.replace(",", ""), errors="coerce").to_numpy()
+    raw = np.array([smap.get((a, b), "") for a, b in zip(L, Sx)], dtype=object)
+    seg = np.full(len(raw), 3, dtype=np.int64)
+    why = np.zeros(len(raw), dtype=np.int64)
+    for lab in ("APT", "APT外", "STO"):
+        seg[raw == lab] = SEG_LABELS.index(lab)
+    flo = raw == "공동주택(층수)"
+    seg[flo & (fl >= APT_MIN_ABOVE_FLOORS)] = 0
+    why[flo & (fl >= APT_MIN_ABOVE_FLOORS)] = 1
+    why[flo & (fl < APT_MIN_ABOVE_FLOORS)] = 2
+    why[flo & np.isnan(fl)] = 3
+    empty = (raw == "") & (L == "") & (Sx == "")
+    why[empty] = 4
+    why[(raw == "") & ~empty] = 5
+    return seg, why
+
+
 def band(values, edges, labels):
     """edges: 상한 포함 경계 [e1, e2, ...] → (≤e1, (e1,e2], ..., >e_last), NaN → 마지막 라벨(미상)."""
     v = pd.to_numeric(values.str.strip().str.replace(",", ""), errors="coerce")
@@ -253,6 +285,10 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     inst["_btype"] = [bt_map.get((a, b)) for a, b in zip(inst[c["bt_l"]], inst[c["bt_s"]])]
     Q["btype_unmapped_rows"] = int(inst["_btype"].isna().sum())
     inst["_btype"] = inst["_btype"].fillna("미상")
+    # 건물용도별 물량 세그먼트: 공동주택은 운행지상층수(없으면 운행층수)로 APT 판정
+    c["above"] = pick_col(inst, "above", required=False)
+    Q["segment_floor_column"] = c["above"] or c["floors"]
+    inst["_bs"], inst["_bs_why"] = building_segment(inst[c["bt_l"]], inst[c["bt_s"]], inst[c["above"] or c["floors"]])
     inst["_region"] = inst[c["sido"]].str.strip().replace("", "미상")
     inst["_etype"] = inst[c["etype"]].str.strip().replace("", "미상") if c["etype"] else "미상"
     # 정격속도: 원천 m/s 로 보고 60을 곱해 m/min (단위는 확인 필요). 반올림 전에 구간 배정.
@@ -474,6 +510,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "maker": makers, "maint": maints, "region": region_l, "btype": btype_l, "etype": etype_l,
         "speed": SPEED_LABELS, "floors": FLOOR_LABELS, "load": LOAD_LABELS, "age": AGE_LABELS, "cycle_age": AGE_LABELS,
         "status": status_l, "origin": ORIGIN_LABELS, "mod_hist": MODH_LABELS, "mclass": MCLS_LABELS, "kind": KINDS,
+        "bseg": SEG_LABELS,
     }
     for k, v in dims.items():
         assert len(v) < 256, k
@@ -481,7 +518,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     # ---- base 큐브 (유효 ID 승강기, 상태 전체) ----
     B = inst[has_id]
     bcols = {"status": "_st", "origin": "_origin", "mod_hist": "_modh", "maker": "_mk", "maint": "_mt", "region": "_rg",
-             "btype": "_bt", "etype": "_et", "speed": "_speed", "floors": "_floors", "load": "_load", "age": "_ageb", "cycle_age": "_cageb", "mclass": "_mcls"}
+             "btype": "_bt", "etype": "_et", "speed": "_speed", "floors": "_floors", "load": "_load", "age": "_ageb", "cycle_age": "_cageb", "mclass": "_mcls",
+             "bseg": "_bs"}
     bg = B.groupby([bcols[k] for k in bcols], sort=True).size().reset_index(name="n")
     base_cube = to_cube(bg, list(bcols.keys()), list(bcols.values()))
     Q["base_units"] = int(len(B))
@@ -513,7 +551,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     Q["event_same_month_overlaps"] = overlap.groupby(["_id", "ym"])["kind"].apply(lambda x: "+".join(sorted(x))).value_counts().to_dict()
     ev = ev.sort_values("_p").drop_duplicates(["_id", "ym"], keep="first")
     Q["event_dedup_removed"] = pre - len(ev)
-    attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load"]]
+    attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]]
     ev = ev.join(attrs, on="_id")
     api_info = None
     if api_end_ts is not None:
@@ -536,7 +574,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     ev["_ym"] = ev["ym"].map({m: i for i, m in enumerate(months)})
     ev["_kind"] = ev["kind"].map({k: i for i, k in enumerate(KINDS)})
     ecols = {"ym": "_ym", "kind": "_kind", "maker": "_mk", "region": "_rg", "btype": "_bt", "etype": "_et",
-             "speed": "_speed", "floors": "_floors", "load": "_load"}
+             "speed": "_speed", "floors": "_floors", "load": "_load", "bseg": "_bs"}
     if api_info is not None:
         api_ids = ev.loc[ev["ym"] > str(as_of_ts.date())[:7], "_id"]
         api_info["linked_to_snapshot_rows"] = int(api_ids.isin(set(inst.loc[has_id, "_id"])).sum())
@@ -654,6 +692,9 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         },
     }
 
+    # ---- 건물용도별 물량 세그먼트 대조 (V0.6·V0.7, 2026-12-14) ----
+    seg_summary = segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev if api_end_ts is not None else None)
+
     rm_validation = rm_reconcile(inst[has_id], insp, linked, excluded_insp, SU, sub_files, hist_start, as_of_ts)
 
     recon = {
@@ -677,6 +718,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "ni_validation": ni_validation,
         "rm_validation": rm_validation,
         **({"api_install": api_info} if api_info else {}),
+        "building_segment": seg_summary,
         "scope": Q["scope"], "running_units": Q["base_units_running"],
         "scope_excluded_install_rows": Q["scope_excluded_install_rows"], "scope_excluded_inspect_rows": Q["scope_excluded_inspect_rows"],
         "scope_excluded_inspect_rows_all_files": Q["scope_excluded_inspect_rows_all_files"],
@@ -742,6 +784,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             {"id": "kesi_stats", "name": "공단 공식 통계", "source_date": "2026-09", "status": "참고 · 미연동", "rows": None, "note": "운행중 897,497대 공표 (기준월 상이)"},
         ],
         "explorer": {"connected": False},
+        "building_segment": {k: seg_summary[k] for k in ("order", "rule", "floor_column", "apt_min_above_floors", "running", "running_check_by_reason")},
     }
 
     os.makedirs(out_dir, exist_ok=True)
@@ -757,10 +800,62 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         keep["origin"] = inst["_origin"]; keep["mod_hist"] = inst["_modh"]; keep["최초 관측 수시검사일"] = inst["_first_occ"].dt.strftime("%Y-%m-%d")
         keep["현 주기 최초 관측 수시검사일(2018~)"] = inst["_hocc"].dt.strftime("%Y-%m-%d"); keep["mclass"] = inst["_mcls"]
         keep["만 경과연수"] = inst["_age"]; keep["교체 기준 만 경과연수"] = inst["_cage"]
+        keep["건물용도 세그먼트"] = np.array(SEG_LABELS, dtype=object)[inst["_bs"].to_numpy()]
+        keep["세그먼트 사유"] = np.array(SEG_REASONS, dtype=object)[inst["_bs_why"].to_numpy()]
         keep.to_csv(os.path.join(processed_dir, "installations_clean.csv.gz"), index=False, encoding="utf-8-sig")
         with open(os.path.join(processed_dir, "quality.json"), "w", encoding="utf-8") as f:
             json.dump(Q, f, ensure_ascii=False, indent=1, default=str)
     return {"metadata": metadata, "recon": recon, "quality": Q}
+
+
+def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev):
+    """건물용도별 물량 세그먼트 대조표. 모든 표는 전체 = APT + APT外 + STO + 확인 필요가 성립해야 한다."""
+    def cnt(x):
+        vc = pd.Series(x).value_counts()
+        return {lab: int(vc.get(i, 0)) for i, lab in enumerate(SEG_LABELS)}
+    R = inst[run]
+    out = {"order": SEG_LABELS, "apt_min_above_floors": APT_MIN_ABOVE_FLOORS, "floor_column": c["above"] or c["floors"],
+           "rule": "STO → APT → APT外 순 판정. STO = 제1종·제2종근린생활시설 전체, 단독주택>다가구주택, (예비) 공동주택>다세대주택. "
+                   f"공동주택 = 소분류에 다세대 구분이 없어 운행지상층수 ≥ {APT_MIN_ABOVE_FLOORS}이면 APT, 그 밖은 확인 필요. "
+                   "그 밖에 용도가 확인된 값 = APT外. 용도 결측·미매핑 = 확인 필요. 설치정보 API는 운행지상층수가 없어 운행층수로 판정."}
+    out["running"] = dict(cnt(R["_bs"]), total=int(len(R)))
+    why = R.groupby(["_bs", "_bs_why"]).size()
+    out["running_check_by_reason"] = {SEG_REASONS[w]: int(why.get((3, w), 0)) for w in range(len(SEG_REASONS)) if why.get((3, w), 0)}
+    out["running_by_reason"] = {f"{SEG_LABELS[s]}|{SEG_REASONS[w]}": int(v) for (s, w), v in why.items()}
+    # 원천 대·소분류별 (운행중) → 세그먼트
+    g = R.groupby([R[c["bt_l"]].str.strip(), R[c["bt_s"]].str.strip(), "_bs"]).size()
+    out["running_by_source"] = [{"대": a, "소": b, "segment": SEG_LABELS[s], "units": int(v)} for (a, b, s), v in g.items()]
+    # 공동주택 운행지상층수 분포 (운행중)
+    fcol = c["above"] or c["floors"]
+    A = R[R[c["bt_l"]].str.strip() == "공동주택"]
+    fl = pd.to_numeric(A[fcol].astype(str).str.strip(), errors="coerce")
+    out["apartment_floor_dist"] = {"층수 없음": int(fl.isna().sum()), **{f"{k}층": int((fl == k).sum()) for k in range(0, 6)},
+                                   "6~9층": int(((fl >= 6) & (fl <= 9)).sum()), "10층 이상": int((fl >= 10).sum())}
+    # 운행중 NI·RM 기준일 분류(mclass) × 세그먼트, 경과연수 구간별
+    T = inst[run_nr]
+    bands = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~23년", 21, 23), ("24년 이상", 24, 999)]
+    pot = {}
+    for lab, lo, hi in bands:
+        x = T[(T["_cage"] >= lo) & (T["_cage"] <= hi)]
+        pot[lab] = {"잠재 추정": cnt(x.loc[x["_mcls"] == 2, "_bs"]), "T kit 추정": cnt(x.loc[x["_mcls"] == 4, "_bs"]),
+                    "M kit": cnt(x.loc[x["_mcls"] == 1, "_bs"]), "확인 필요(이력)": cnt(x.loc[x["_mcls"] == 3, "_bs"])}
+    out["potential_by_age"] = pot
+    out["potential_total"] = cnt(T.loc[(T["_mcls"] == 2) & (T["_cage"] >= 15) & (T["_cage"] <= 23), "_bs"])
+    out["t_kit_total"] = cnt(T.loc[T["_mcls"] == 4, "_bs"])
+    # 월별 이벤트: 연도 × 유형 × 세그먼트 (최종 events와 같은 행)
+    E = ev.assign(y=ev["ym"].str[:4])
+    yk = E.groupby(["y", "kind", "_bs"]).size()
+    out["events_by_year"] = {y: {k: {SEG_LABELS[s]: int(yk.get((y, k, s), 0)) for s in range(len(SEG_LABELS))}
+                                  for k in KINDS if any(yk.get((y, k, s), 0) for s in range(len(SEG_LABELS)))}
+                             for y in sorted(E["y"].unique())}
+    mk = E.groupby(["ym", "kind", "_bs"]).size()
+    out["events_by_month_recent"] = {ym: {k: {SEG_LABELS[s]: int(mk.get((ym, k, s), 0)) for s in range(len(SEG_LABELS))}
+                                          for k in ("NI", "RM", "MOD_M")} for ym in months[-7:]}
+    if api_ev is not None:
+        A2 = api_ev[api_ev["kind"].isin(["NI", "RM", "UNCLASSIFIED"])]
+        out["api_install_by_reason"] = {f"{k}|{SEG_LABELS[int(s)]}|{SEG_REASONS[int(w)]}": int(v)
+                                        for (k, s, w), v in A2.groupby(["kind", "_bs", "_bs_why"]).size().items()}
+    return out
 
 
 def rm_reconcile(inst, insp, linked, excluded, SU, sub_files, hist_start, as_of_ts):
@@ -957,6 +1052,9 @@ def api_install_events(paths, as_of_ts, api_end_ts, scope, makers, region_l, bty
     A["_speed"] = np.where(sp.isna(), 5, np.searchsorted([60, 105, 150, 240], sp.fillna(0).to_numpy(), side="left"))
     A["_floors"], _ = band(A[COL["floors"]], [6, 15, 25, 40], FLOOR_LABELS)
     A["_load"], _ = band(A["적재하중"], [750, 1000, 1600], LOAD_LABELS)
+    # 건물용도 세그먼트: API에는 운행지상층수가 없어 공동주택은 운행층수(shuttleFloorCnt)로 판정
+    A["_bs"], A["_bs_why"] = building_segment(A[COL["bt_l"]], A[COL["bt_s"]], A[COL["floors"]])
+    info["segment_floor_column"] = "shuttleFloorCnt(운행층수)"
     info["months"] = month_range(as_of_ts + pd.Timedelta(days=1), api_end_ts)
     for k in ("NI", "RM", "UNCLASSIFIED"):
         info[k] = int((A["kind"] == k).sum())
@@ -970,7 +1068,7 @@ def api_install_events(paths, as_of_ts, api_end_ts, scope, makers, region_l, bty
             break
     Q["api_install_rows"] = info["rows_in_files"]
     info["rows"] = int(len(A))
-    cols = ["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_inst"]
+    cols = ["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bs_why", "_inst"]
     return A[cols].reset_index(drop=True), info
 
 
@@ -1032,18 +1130,19 @@ def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
     info["from_install_api_units"] = int(E["_new_install_api"].sum())
     att = attrs[~attrs.index.duplicated()]
     E = E.join(att, on="_id")
-    api_att = apiv[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load"]]
+    api_att = apiv[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]]
     miss = E["_mk"].isna()
     for c in api_att.columns:
         E.loc[miss, c] = E.loc[miss, "_id"].map(api_att[c])
     for c in api_att.columns:
         E[c] = E[c].astype(int)
     info["monthly"] = E.groupby("ym").size().to_dict()
+    info["attr_source"] = {"snapshot": int((~miss).sum()), "install_api": int(miss.sum())}
     st = os.path.join(os.path.dirname(paths[0]), "state.json")
     if os.path.exists(st):
         with open(st, encoding="utf-8") as fh:
             info["last_success_at"] = (json.load(fh).get("inspect") or {}).get("last_success_at")
-    return E[["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load"]], info
+    return E[["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]], info
 
 
 def to_cube(g, names, cols):

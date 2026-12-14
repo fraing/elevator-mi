@@ -26,6 +26,24 @@
 
 **V0.3 변경 · NI 검증 근거.** NI 판정과 월 귀속은 두 설치일의 일치 여부와 설치일자 월을 쓴다. 2018-01~2026-06 스냅샷 NI 255,642대 중 255,638대(99.998%)에서 설치일자는 현재 조회코드로 연결된 공개 자료의 첫 설치검사 합격일과 일치했다. 이 비율은 현존 스냅샷의 월 귀속을 뒷받침하는 관측 결과이며, 합격일 일치는 NI 판정 필수 조건으로 사용하지 않는다.
 
+### 건물용도별 물량 세그먼트 (**V0.6·V0.7 제안**, 2026-12-14 Frank 요청 · GPT 검토 전)
+
+NI·RM·M kit·잠재 물량을 건물용도 세그먼트 `APT / APT外 / STO`(표시 순서) + `확인 필요`로 나눈다. 판정 우선순위는 STO → APT → APT外다. 매핑은 `config/building_segment_mapping.csv`(원천 대·소분류 정확 일치, 앞뒤 공백 제거)다.
+
+| 세그먼트 | 판정 |
+|---|---|
+| STO | 제1종근린생활시설·제2종근린생활시설 전체, 단독주택>다가구주택, (예비) 공동주택>다세대주택 |
+| APT | 공동주택 중 운행지상층수 ≥ 6 (설치 CSV). 설치정보 API는 운행지상층수가 없어 운행층수(`shuttleFloorCnt`) ≥ 6 |
+| APT外 | 그 밖에 용도가 확인된 대·소분류 (단독주택>단독주택·다중주택·공관 포함) |
+| 확인 필요 | 공동주택 5층 이하(다세대·연립 구분 불가), 공동주택 층수 없음, 용도 결측, 매핑에 없는 조합 |
+
+- 원천(설치 CSV 2026-06-30, 설치정보 API 2026-07)의 공동주택 소분류는 분양·공공임대·민영임대·기타뿐이라 다세대 코드가 없다. 그래서 공동주택은 층수로 APT를 가리고, 나머지는 STO로 넣지 않고 `확인 필요`로 둔다. 층수 기준(6)은 **Frank 결정 대기** 항목이다.
+- 설치정보 API 별칭 `기타 / 기타(육교, 지하도 등)`(설치 CSV는 `기타(지하도 등)`)를 두 매핑에 추가했다. 2026-07 빌드의 btype `미상` 1대가 `기타`로 바뀌어 btype 끝 `미상` 라벨이 사라졌다.
+- 세그먼트는 `bseg` 차원(`metadata.dims.bseg = ["APT","APT外","STO","확인 필요"]`)으로 events·base 큐브에 함께 둔다. 기존 차원·집계 단위·점유율 분모·경과연수 구간은 바꾸지 않으며, bseg를 빼고 합하면 기존 큐브와 같다. 선택 상세(Drill-down)는 기존 `btype`을 유지한다.
+- 이벤트의 세그먼트는 그 이벤트의 다른 속성과 같은 원천에서 가져온다. NI·RM 스냅샷 월 = 설치 CSV, 2026-07 NI·RM = 설치정보 API 행, 2026-07 M kit = 스냅샷 속성(없으면 설치정보 API 행).
+- 화면: NI 탭 `건물용도별 NI`, RM·MOD 탭 `건물용도별 잠재 RM·MOD`(세그먼트/상세 용도 전환)와 `건물용도 세그먼트별 RM 실적`, Competitor 탭 `건물용도 × 제조사 NI 점유율`(전환)과 `건물용도 세그먼트별 잠재 RM·MOD × 설치 제조사`. 각 카드에 `전체 = APT + APT外 + STO + 확인 필요` 검산을 표시한다. 필터에 `건물용도 세그먼트`를 추가한다.
+- 대조표·근거: `docs/BUILDING_SEGMENT_RECONCILIATION.md`, `reconciliation.json` 키 `building_segment`, `metadata.building_segment`(규칙·운행중 합계·확인 필요 사유).
+
 ## 원본 처리와 대수 집계
 
 - **현행 동기화** · 과거 검사 CSV의 CP949와 UTF-8 BOM을 처리하며 ID는 문자열로 읽는다. `승강기고유번호`와 `검사결과이력조회코드`에는 앞뒤 공백 제거만 적용하며 선행 0을 보존한다.
@@ -79,7 +97,7 @@
 
 ## events_cube.json
 
-열 순서 `ym, kind, maker, region, btype, etype, speed, floors, load, n`. `ym`은 `metadata.months`의 인덱스다. `kind`는 NI, RM, MOD_M, MOD_T, UNCLASSIFIED의 차원 인덱스다.
+열 순서 `ym, kind, maker, region, btype, etype, speed, floors, load, bseg, n` (**bseg 제안**). `ym`은 `metadata.months`의 인덱스다. `kind`는 NI, RM, MOD_M, MOD_T, UNCLASSIFIED의 차원 인덱스다.
 
 - NI·RM은 설치일자가 속한 월에 기록한다. M kit는 NI origin에서 최초설치일자 이상·기준일 이하인 `검사종류 = 수시` 중 승강기별 최초 관측 검사일 월에 1대를 기록한다. 설치 직후 검사도 포함하고 후속 검사로 월을 옮기지 않는다. 더 이른 수시 이력이 추가되면 최초 관측월을 다시 계산한다.
 - **현행 동기화** · MOD_T 추정은 기준일 스냅샷이므로 월별 행을 생성하지 않는다. 정밀검사 차수와 통과 여부는 추정 조건에 쓰지 않는다.
@@ -93,7 +111,7 @@
 
 ## base_cube.json
 
-열 순서 `status, origin, mod_hist, maker, maint, region, btype, etype, speed, floors, load, age, cycle_age, mclass, n`. **현행 동기화** · cycle_age는 최근 설치·교체일 기준, mclass는 기준일 NI·RM의 M kit·잠재 추정·확인 필요·T kit 추정·24년 이상 수시 관측 등 분류다. 기준일 설치 스냅샷에서 승강기 대수를 집계한다. 화면의 설치 기반 및 잠재 지표에는 운행 중만 사용한다.
+열 순서 `status, origin, mod_hist, maker, maint, region, btype, etype, speed, floors, load, age, cycle_age, mclass, bseg, n` (**bseg 제안**). **현행 동기화** · cycle_age는 최근 설치·교체일 기준, mclass는 기준일 NI·RM의 M kit·잠재 추정·확인 필요·T kit 추정·24년 이상 수시 관측 등 분류다. 기준일 설치 스냅샷에서 승강기 대수를 집계한다. 화면의 설치 기반 및 잠재 지표에는 운행 중만 사용한다.
 
 | 인덱스 | `origin` |
 |---:|---|

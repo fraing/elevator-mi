@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-14 밤, Claude) · V0.4 RM 검수 후속 + MOD 화면 명세
+- 계약: `docs/DATA_CONTRACT.md`에 V0.4 변경 표시(NI/RM 정의 명확화, 현 주기 관측창 NI `max(설치일자,2018-01-01)≤검사일≤기준일` · RM `설치일자<검사일≤기준일`, RM 당일 수시 제외 10,153행·2,558대, mclass 0~5, 잠재·T kit 정리). GPT 검토 전
+- RM 검수: `docs/V0.4_RM_REVIEW.md` (세 집단 분모 ①스냅샷 RM ②설치검사일 뒷받침 ③교체설치 표기, 연도 구간 문구, 복수 합격 157대 진단·가설·확인 방법). 키 `recon.rm_validation.multi_pass` 추가
+- 화면: availability.RM.basis 간결화, RM 연도 근거는 MOD 월별 차트 툴팁·각주(#modRmNote), 2026-07 "설치정보 API 수집분 · 추후 변경 가능"
+- MOD 화면 명세: `docs/V0.4_MOD_SCREEN_SPEC.md` (월별 관측 실적 vs 기준일 추정·잠재, 공통 월 2026-01~07, 분모, RM+M kit 합산 우선순위는 제안)
+- 공단 문의: `docs/KOELSA_INQUIRY_DRAFT.md` 4·5번 추가
+- 검증: test_v02_reconcile ALL MATCH(합성 RM 당일 수시 포함), test_contract_v03 ALL MATCH(RM 제외 10,153·mod_hist 10,125/148,587), ui_consistency 일치·콘솔 오류 0. events/base_cube는 직전 빌드와 동일
+
 ## 현재 상태 (2026-12-14 오후, Claude) · V0.7 설치정보 API 7월분 반영
 - Frank 지시로 설치정보 API 2026-07 NI·RM을 대시보드에 반영(NI 1,403 · RM 1,219, 프로젝트 범위). 검사 API·M kit·base_cube는 미반영
 - 재현: `python scripts/build_live_data.py --install data/raw/승강기_설치_현황_20260630.zip --inspect data/raw/승강기_검사_결과_2*.csv --api-install data/api_staging/install_records.csv.gz --api-end 2026-07-31 --api-inspect data/api_staging/inspect_records.csv.gz && python scripts/build_html.py` (12-14 오후 M kit 7월 추가: 785대, NI 7월 1,403→1,397은 같은 달 M kit 귀속 6대)

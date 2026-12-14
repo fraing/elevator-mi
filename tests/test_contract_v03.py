@@ -67,5 +67,16 @@ if API:
         check("API 월 NI + M kit 겹침 = 설치 API NI", sum(v["NI"] for v in RM_.values()) + X["dedup_removed"] == R["NI"], (RM_, X["dedup_removed"], R["NI"]))
 snap = {str(r["year"]): r["units"] for r in NV["snapshot_by_year"] if r["origin"] == "NI"}
 check("검증표 NI = 월별 NI (+2026 M kit 귀속 34)", all(snap[k] == v for k, v in EXP_NI.items() if k != "2026") and snap["2026"] - EXP_NI["2026"] == 34, snap)
+# V0.4 RM 당일 수시 제외 (2026-12-14 Frank 확정): 제외 10,153행, RM mod_hist 관측 10,125 / 확인 필요 148,587 (전 상태 합계, 규칙 전 12,683 / 146,029)
+Qp = P("data", "processed", "quality.json")
+if os.path.exists(Qp):
+    Qy = json.load(open(Qp, encoding="utf-8"))
+    check("RM 설치일 당일 수시 제외 행", Qy.get("rm_install_day_occasional_rows_excluded") == 10153, Qy.get("rm_install_day_occasional_rows_excluded"))
+bd = B["data"]; MH = M["dims"]["mod_hist"]; OR = M["dims"]["origin"]
+rm_mh = {}
+for i in range(B["length"]):
+    if OR[bd["origin"][i]].startswith("최초설치일≠"):
+        rm_mh[MH[bd["mod_hist"][i]]] = rm_mh.get(MH[bd["mod_hist"][i]], 0) + bd["n"][i]
+check("RM mod_hist (당일 수시 제외 후)", rm_mh.get("수시검사 이력 관측") == 10125 and rm_mh.get("확인 필요") == 148587, rm_mh)
 print("\nALL MATCH" if not fails else f"\n{len(fails)} FAIL")
 sys.exit(1 if fails else 0)

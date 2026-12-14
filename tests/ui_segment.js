@@ -69,6 +69,29 @@ const { chromium } = require('playwright-core');
   const vok = v.detailCats > 4 && v.drillHasBtype && !v.drillHasSeg;
   if (!vok) bad++;
   console.log((vok ? 'PASS ' : 'FAIL ') + '상세 용도 전환·선택 상세 건물용도 라벨 유지 ' + JSON.stringify(v));
+  // 필터 불변: 같은 호기의 세그먼트는 필터와 무관 → 지역별(빠짐없는 분할) 세그먼트 막대 합 = 필터 없음 막대
+  const inv = await pg.evaluate(() => {
+    const E = window.__EMI, R = window.EMI_DATA.metadata.dims.region;
+    const read = (id, last) => { const o = echarts.getInstanceByDom(document.getElementById(id)).getOption();
+      return last ? o.series[o.series.length - 1].data.map((d) => (d && d.value) || 0) : null; };
+    const pot = () => { const o = echarts.getInstanceByDom(document.getElementById('modBtype')).getOption();
+      const rows = o.yAxis[0].data; return Object.fromEntries(rows.map((n, i) => [n, o.series.slice(0, 3).reduce((a, s) => a + (s.data[i] || 0), 0)])); };
+    const base = { btype: null, bseg: null, speed: null, floors: null, maker: null, year: 2026, month: 7, mode: 'YTD' };
+    E.setState(Object.assign({}, base, { page: 'ni', region: null })); const ni0 = read('niBtype', true);
+    E.setState({ page: 'mod' }); const rm0 = read('modSegRm', true); const p0 = pot();
+    const niS = [0, 0, 0, 0], rmS = [0, 0, 0, 0], pS = {};
+    R.forEach((_, r) => {
+      E.setState({ page: 'ni', region: r }); read('niBtype', true).forEach((v, i) => (niS[i] += v));
+      E.setState({ page: 'mod' }); read('modSegRm', true).forEach((v, i) => (rmS[i] += v));
+      Object.entries(pot()).forEach(([k, v]) => (pS[k] = (pS[k] || 0) + v));
+    });
+    E.setState({ region: null });
+    return { ni0, niS, rm0, rmS, p0, pS };
+  });
+  const iok = JSON.stringify(inv.ni0) === JSON.stringify(inv.niS) && JSON.stringify(inv.rm0) === JSON.stringify(inv.rmS)
+    && Object.keys(inv.p0).every((k) => inv.p0[k] === inv.pS[k]);
+  if (!iok) bad++;
+  console.log((iok ? 'PASS ' : 'FAIL ') + '필터 불변(지역 분할 합 = 전체, 세그먼트별) ' + JSON.stringify(inv));
   if (process.env.SHOT_DIR) {
     for (const page of ['ni', 'mod', 'competitor']) {
       await pg.evaluate((page) => window.__EMI.setState({ page, region: null, btype: null, bseg: null, maker: null, year: 2026, month: 7, mode: 'YTD' }), page);

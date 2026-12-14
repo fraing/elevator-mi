@@ -850,6 +850,13 @@ def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev
                                   "호기수 ≤2 · 속도 >105": int(((nb <= STO_MAX_UNITS) & fast).sum()),
                                   "호기수 ≤2 · 속도 없음": int(((nb <= STO_MAX_UNITS) & R["_speed_mmin"].isna()).sum()),
                                   "호기수 >2": int((nb > STO_MAX_UNITS).sum()), "주소 없음": int(nb.isna().sum())}
+    sp_ = R["_speed_mmin"]
+    out["boundary_check"] = {"호기수 = 2 · 속도 ≤105 → STO": int(((nb == STO_MAX_UNITS) & (sp_ <= STO_MAX_SPEED_MMIN) & (R["_bs"] == 2)).sum()),
+                             "호기수 = 3 · 속도 ≤105 → STO 아님": int(((nb == STO_MAX_UNITS + 1) & (sp_ <= STO_MAX_SPEED_MMIN) & (R["_bs"] != 2)).sum()),
+                             "호기수 = 3 · 속도 ≤105 중 STO(0이어야 함)": int(((nb == STO_MAX_UNITS + 1) & (R["_bs"] == 2)).sum()),
+                             "속도 = 105 · 호기수 ≤2 → STO": int((np.isclose(sp_, STO_MAX_SPEED_MMIN) & (nb <= STO_MAX_UNITS) & (R["_bs"] == 2)).sum()),
+                             "속도 105 초과 · 호기수 ≤2 중 STO(0이어야 함)": int(((sp_ > STO_MAX_SPEED_MMIN) & (nb <= STO_MAX_UNITS) & (R["_bs"] == 2)).sum()),
+                             "원천 속도 1.75 m/s 대수": int(np.isclose(sp_, 105).sum())}
     out["running_units_per_building"] = {f"{k}대": int((nb == k).sum()) for k in range(1, 5)} | {"5대 이상": int((nb >= 5).sum())}
     # 운행중 NI·RM 기준일 분류(mclass) × 세그먼트, 경과연수 구간별
     T = inst[run_nr]

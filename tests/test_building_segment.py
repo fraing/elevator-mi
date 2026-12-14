@@ -38,7 +38,8 @@ cases = [
     ("공동주택", "분양", 40, 150, "APT", "공동주택"),                     # 일반 공동주택
     ("공동주택", "공공임대(LH공사 시영 SH공사 등)", 2, 150, "APT", "공동주택"),
     ("업무시설", "기타", 6, 150, "APT外", "그 밖의 확인된 용도"),          # 기타 확인된 용도
-    ("기타", "기타(육교, 지하도 등)", 4, 60, "APT外", "그 밖의 확인된 용도"),  # 설치정보 API 별칭
+    ("기타", "기타(육교, 지하도 등)", 4, 60, "확인 필요", "용도 미매핑"),  # 설치정보 API 별칭: GPT 검수대로 매핑 미추가(원천 동일성 확인 필요)
+    ("기타", "기타(육교, 지하도 등)", 1, 60, "STO", "STO 조건 충족"),
     ("공동주택", "분양", 2, None, "확인 필요", "STO 판정 불가 · 속도 없음"),
     ("공동주택", "분양", 9, None, "APT", "공동주택"),                     # 호기수 > 2면 속도 없어도 STO 아님
     ("업무시설", "기타", None, 60, "확인 필요", "STO 판정 불가 · 건물 주소 없음"),
@@ -63,7 +64,7 @@ api = P("data", "api_staging", "install_records.csv.gz")
 if os.path.exists(api):
     A = pd.read_csv(api, dtype=str, keep_default_na=False)
     miss = set(zip(A["buldPrposLclas"].str.strip(), A["buldPrposSclas"].str.strip())) - keys
-    check("설치정보 API 대·소분류 전부 매핑", not miss, miss)
+    check("설치정보 API 미매핑 = 알려진 별칭 1조합뿐", miss <= {("기타", "기타(육교, 지하도 등)")}, miss)
 
 # ---- 3) 빌드 결과 ----
 pub, rec = P("data", "public", "metadata.json"), P("data", "processed", "reconciliation.json")
@@ -85,6 +86,9 @@ else:
     check("공동주택>분양 = APT·STO(·확인 필요)", {"APT", "STO"} <= seg_of("공동주택", "분양") and "APT外" not in seg_of("공동주택", "분양"))
     check("단독주택>다가구주택 ⊂ STO·APT外", seg_of("단독주택", "다가구주택") <= {"STO", "APT外", "확인 필요"})
     check("업무시설>기타에 APT 없음", "APT" not in seg_of("업무시설", "기타"))
+    bc = R["boundary_check"]
+    check("경계값: 호기수 3·속도 105 초과는 STO 0대", bc["호기수 = 3 · 속도 ≤105 중 STO(0이어야 함)"] == 0 and bc["속도 105 초과 · 호기수 ≤2 중 STO(0이어야 함)"] == 0, bc)
+    check("경계값: 호기수 2·속도 105 포함", bc["호기수 = 2 · 속도 ≤105 → STO"] > 0 and bc["속도 = 105 · 호기수 ≤2 → STO"] > 0, bc)
     us = R["running_units_speed"]
     check("STO = 호기수≤2·속도≤105", us["호기수 ≤2 · 속도 ≤105"] == run["STO"], (us, run["STO"]))
     # 7월 (V0.7 검산 기준)

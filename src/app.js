@@ -181,6 +181,8 @@
   const API_RANGE = API_ON ? (API_FROM === MONTHS.length - 1 ? MONTHS[API_FROM] : `${MONTHS[API_FROM]}~${MONTHS[MONTHS.length - 1]}`) : "";
   const IAPI_ON = API_ON && (META.sources || []).some((x) => x.id === "inspect_api" && String(x.status || "").startsWith("연동"));
   const IAPI_NOTE = IAPI_ON ? `M kit ${API_RANGE}은 안전검사이력 API 수집분(이후 승인될 검사가 더해질 수 있음)` : "";
+  // 기준일 추정·잠재 영역 배지 (V0.4 MOD 화면 명세, GPT 검수 채택)
+  const ASOF_BADGE = IS_DEMO || !META.data_as_of ? "" : `<span class="asof-badge">기준일 ${META.data_as_of} · 월별 기간 선택 미적용</span>`;
   const API_NOTE = API_ON ? `${API_RANGE}은 설치정보 API 수집분, 이전 월(전년 동월 포함)은 ${META.data_as_of} 설치 스냅샷` : "";
   // RM 연도 구간별 검사 근거 (V0.4 RM 검수 후속, GPT 확정 문구 2026-12-14). 수치는 바꾸지 않고 각주·툴팁에만 표시
   const RM_BASIS = [
@@ -806,7 +808,7 @@
         <div class="chart" id="modMonthly"></div>
         ${IS_DEMO ? "" : `<div class="note" id="modRmNote">${(() => { const ix = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]).filter((v) => v !== undefined); const notes = [...new Set(ix.map(rmBasis).filter(Boolean))];
           return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>RM과 M kit는 두 지표가 함께 제공되는 월(${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")})에만 나란히 비교합니다. 그 밖의 M kit와 증감률은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
-      <div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag}</h2></div>
+      <div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div>
         ${HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div>
         <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(24년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
         ${POT_UNVERIFIED ? `<div class="chart" id="modAge" style="display:none"></div><div id="modCov"></div>
@@ -815,11 +817,11 @@
         <div class="desc">${p.label} · ${seg === "RM" ? "RM 전체" : K_MODE ? `M kit${MK_NOTE} 기준 (T kit은 기준일 추정 물량이라 기간 실적에 없음)` : T_UNVERIFIED ? `M kit${MK_NOTE} 기준 (통합 MOD 점유율은 T kit 확인 전까지 확인 필요)` : "MOD = M kit + T kit"} 기준 · 제조사는 설치 제조사</div></div>
         <div class="tools"><div class="seg">${["RM", "MOD"].map((k) => `<button data-modseg="${k}" class="${seg === k ? "on" : ""}">${k === "MOD" ? MOD_NAME : k}</button>`).join("")}</div></div></div>
         <div id="modTable"></div></div>
-      <div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
+      <div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
         ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~23년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>${SEG_VIEW() ? `<div class="note" id="modSegPotCheck"></div>` : ""}`}</div>
       ${HAS_SEG ? `<div class="card span-12"><h2>건물용도 세그먼트별 RM 실적 ${demoTag}</h2><div class="desc">${p.label} · 옅은 막대 ${p.cmpLabel} · APT / APT外 / STO / 확인 필요 · 누르면 세그먼트 필터${API_ON ? ` · RM ${API_NOTE}` : ""}</div>
         <div class="chart" id="modSegRm"></div><div class="note" id="modSegRmCheck"></div><div class="note">${SEG_NOTE}</div></div>` : ""}
-      ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><h2>기준일 분류표 · M kit / 잠재 추정 / 확인 필요 / T kit 추정</h2>
+      ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><h2>기준일 분류표 · M kit / 잠재 추정 / 확인 필요 / T kit 추정 ${ASOF_BADGE}</h2>
         <div class="desc">기준일 운행중 · ${POT_SCOPE} · 같은 승강기는 한 분류에만 집계 · 위 NI+RM / NI / RM 선택과 필터를 따릅니다</div><div id="modCls"></div>
         <div class="note">관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시(교체 검사)를 빼고 그 뒤 다른 날의 수시만 MOD로 봄. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).</div></div>` : ""}`;
 

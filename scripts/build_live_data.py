@@ -77,6 +77,8 @@ STO_MAX_UNITS = 2
 STO_MAX_SPEED_MMIN = 105
 SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑"]
 TOP_MAINT = 10
+# V0.5 Service: 업체명이 아니라 상태를 적은 것으로 보이는 표준명 (진단·표시만, 집계 분류는 매핑표 그대로 · 확인 필요)
+SERVICE_NON_COMPANY_HINTS = ["보수안함", "자체보수", "확인불가"]
 
 
 def log(*a):
@@ -713,6 +715,9 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     # ---- 건물용도별 물량 세그먼트 대조 (V0.6·V0.7, 2026-12-14) ----
     seg_summary = segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev if api_end_ts is not None else None)
 
+    # ---- V0.5 Service: 기준일 유지관리 대수 (2026-12-14) ----
+    svc_summary = service_summary(inst, run, c, maints, as_of_ts)
+
     rm_validation = rm_reconcile(inst[has_id], insp, linked, excluded_insp, SU, sub_files, hist_start, as_of_ts)
 
     recon = {
@@ -737,6 +742,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "rm_validation": rm_validation,
         **({"api_install": api_info} if api_info else {}),
         "building_segment": seg_summary,
+        "service": svc_summary,
         "scope": Q["scope"], "running_units": Q["base_units_running"],
         "scope_excluded_install_rows": Q["scope_excluded_install_rows"], "scope_excluded_inspect_rows": Q["scope_excluded_inspect_rows"],
         "scope_excluded_inspect_rows_all_files": Q["scope_excluded_inspect_rows_all_files"],
@@ -803,6 +809,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         ],
         "explorer": {"connected": False},
         "building_segment": {k: seg_summary[k] for k in ("order", "rule", "sto_max_units", "sto_max_speed_mmin", "running", "running_check_by_reason")},
+        "service": {k: svc_summary[k] for k in ("as_of", "metric", "rule", "running", "std_companies", "top", "other", "unknown",
+                                                "non_company_hints", "unavailable")},
     }
 
     os.makedirs(out_dir, exist_ok=True)
@@ -825,6 +833,50 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         with open(os.path.join(processed_dir, "quality.json"), "w", encoding="utf-8") as f:
             json.dump(Q, f, ensure_ascii=False, indent=1, default=str)
     return {"metadata": metadata, "recon": recon, "quality": Q}
+
+
+def service_summary(inst, run, c, maints, as_of_ts):
+    """V0.5 Service 대조표: 기준일 운행중 프로젝트 범위 승강기를 고유번호로 한 번씩, 표준 업체명별로 센다.
+    분모 = 같은 조건 전체 운행 대수(기타·미상 포함). Top-N = 미상 제외 표준명 빈도순, 나머지 표준명은 기타."""
+    R = inst[run]
+    std = R["_maint_std"]
+    vc = std.value_counts()
+    top = [m for m in maints if m not in ("기타", "미상")]
+    raw = R[c["maint"]].fillna("").astype(str).str.strip()
+    nospace = lambda x: "".join(unicodedata.normalize("NFKC", x).split())  # noqa: E731
+    top_rows = []
+    for m in top:
+        rv = raw[std == m].value_counts()
+        names = [{"raw": k or "(공란)", "units": int(v), "same_name_prefix": nospace(k).startswith(nospace(m))} for k, v in rv.items()]
+        top_rows.append({"name": m, "units": int(vc.get(m, 0)), "raw_names": len(names),
+                         "raw_names_other_spelling": sum(1 for n in names if not n["same_name_prefix"]), "raw": names})
+    other_names = [k for k in vc.index if k not in top and k != "미상"]
+    hints = {h: int(vc.get(h, 0)) for h in SERVICE_NON_COMPANY_HINTS if h in vc.index}
+    by_seg = R.groupby([R["_mt"], R["_bs"]]).size()
+    seg_tab = {maints[mt]: {SEG_LABELS[b]: int(by_seg.get((mt, b), 0)) for b in range(len(SEG_LABELS))} for mt in range(len(maints))}
+    out = {
+        "as_of": str(as_of_ts.date()),
+        "metric": "기준일 유지관리 대수",
+        "rule": "기준일 운행중·프로젝트 범위(에스컬레이터·무빙워크 제외) 승강기를 고유번호로 한 번씩 셈. 업체 = 설치 스냅샷 유지관리업체를 config/maintainer_mapping.csv 표준 업체명으로 매핑(법인 동일성이 확인된 지사 표기만 합침). "
+                f"Top {len(top)} = 미상 제외 표준명 대수 순, 나머지 표준명은 기타, 공란은 미상(별도 표기). 점유율 분모 = 같은 기준일·필터의 전체 운행 대수(기타·미상 포함), 분모 0이면 계산 불가",
+        "running": int(run.sum()),
+        "std_companies": int(sum(1 for k in vc.index if k != "미상")),
+        "top": [{k: r[k] for k in ("name", "units", "raw_names", "raw_names_other_spelling")} for r in top_rows],
+        "other": {"companies": len(other_names), "units": int(sum(int(vc[k]) for k in other_names))},
+        "unknown": {"units": int(vc.get("미상", 0))},
+        "non_company_hints": {"values": hints, "units": int(sum(hints.values())),
+                              "note": "업체명이 아닌 상태 표기로 보이는 값. 매핑표대로 기타에 포함 · 별도 분류 여부는 확인 필요"},
+        "unavailable": [
+            {"item": "업체 변경 실적", "status": "확인 필요", "why": "설치 스냅샷 1회분뿐이라 이전 관리업체를 알 수 없음. 후속 스냅샷 또는 변경 이력 원천 필요"},
+            {"item": "유지관리 계약 건수", "status": "확인 필요", "why": "공개 원천에 계약 단위 정보 없음 (승강기 대수만 있음)"},
+            {"item": "유지관리 매출", "status": "확인 필요", "why": "공개 원천에 금액 정보 없음"},
+        ],
+        "by_segment": seg_tab,
+        "top_raw_names": {r["name"]: r["raw"] for r in top_rows},
+    }
+    out["check"] = {"top_plus_other_plus_unknown": sum(r["units"] for r in top_rows) + out["other"]["units"] + out["unknown"]["units"],
+                    "running": out["running"]}
+    return out
 
 
 def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev):

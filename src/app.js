@@ -285,6 +285,7 @@
   const axisLabel = { color: "#84909C", fontSize: 11 };
   const splitLine = { lineStyle: { color: "#EEF1F3" } };
   const tipN = (v) => (v === null || v === undefined || v === "-" ? "데이터 없음" : Number(v).toLocaleString("ko-KR") + "대");
+  const fmtPctTxt = (v) => (v === null || v === undefined ? "—" : Number.isNaN(v) ? "계산 불가" : (v * 100).toFixed(1) + "%");
 
   // ---------- 공통 UI ----------
   const PAGES = [
@@ -900,12 +901,17 @@
   }
 
   // ---------- 페이지: Service ----------
+  // V0.5 (2026-12-14): 기준일 유지관리 대수 = 기준일 운행중 승강기를 고유번호로 한 번씩, 표준 업체명 Top N + 기타 + 미상.
+  // 점유율 분모 = 같은 기준일·필터의 전체 운행 대수(기타·미상 포함). 제조사 선택은 강조만 하고 분모를 바꾸지 않음.
+  const SVC = META.service || null;
   function pageService(el) {
     const run = agg(BASE, { flt: baseFlt() });
     const byMaint = agg(BASE, { flt: baseFlt(), group: ["maint"] });
     const byMaker = agg(BASE, { flt: baseFlt(), group: ["maker"] });
     const own = agg(BASE, { flt: baseFlt(), group: ["maker", "maint"] });
-    const unknown = byMaint.get(DIMS.maint.indexOf("미상")) || 0;
+    const segMt = HAS_SEG ? agg(BASE, { flt: baseFlt(), group: ["bseg", "maint"] }) : null;
+    const iUnk = DIMS.maint.indexOf("미상"), iOth = DIMS.maint.indexOf("기타");
+    const unknown = byMaint.get(iUnk) || 0;
     const fm = focusMaker();
     const rows = DIMS.maint.map((name, i) => {
       const mkIdx = DIMS.maker.indexOf(name);
@@ -914,51 +920,101 @@
       const comparable = mkIdx >= 0 && name !== "미상" && name !== "기타";
       const baseUnits = comparable ? byMaker.get(mkIdx) || 0 : null;
       const ownUnits = comparable ? own.get(`${mkIdx}|${i}`) || 0 : null;
-      return { name, units, share: share(units, run), base: baseUnits, own: ownUnits, ownRate: baseUnits === null ? null : share(ownUnits, baseUnits),
-        _focus: DIMS.maker[fm] === name && S.maker !== null, _click: mkIdx >= 0 && name !== "미상" && name !== "기타" ? { maker: mkIdx } : null };
+      const r = { name, i, units, share: share(units, run), base: baseUnits, own: ownUnits, ownRate: baseUnits === null ? null : share(ownUnits, baseUnits),
+        _focus: DIMS.maker[fm] === name && S.maker !== null, _click: comparable ? { maker: mkIdx } : null };
+      if (HAS_SEG) SEG_ORDER.forEach((b) => (r["seg" + b] = segMt.get(`${b}|${i}`) || 0));
+      return r;
     });
     const known = rows.filter((r) => r.name !== "미상" && r.name !== "기타" && r.name !== "독립 유지보수사").sort((a, b) => b.units - a.units);
     const top = known[0];
+    const topSum = known.reduce((a, r) => a + r.units, 0);
+    const sumAll = rows.reduce((a, r) => a + r.units, 0);
+    const otherInfo = SVC && SVC.other ? `기타 = Top ${SVC.top.length} 밖 표준 업체 ${fmtN(SVC.other.companies)}곳(전체 기준)` : "기타 = Top N 밖 업체 묶음";
+    const hint = SVC && SVC.non_company_hints && SVC.non_company_hints.units
+      ? ` · 기타에는 업체명이 아닌 표기 ${Object.entries(SVC.non_company_hints.values).map(([k, v]) => `${esc(k)} ${fmtN(v)}`).join("·")}대(전체 기준)가 포함됨, 별도 분류 여부 확인 필요` : "";
+    const unav = SVC && SVC.unavailable ? SVC.unavailable : [];
     el.innerHTML = `
       <div class="kpis">
-        ${kpi("관리 대상 (운행중)", fmtN(run), "대", "기준일 스냅샷 1회분")}
+        ${kpi("기준일 유지관리 대수", fmtN(run), "대", `기준일 ${META.data_as_of || "—"} 운행중 · 고유번호 1회 · 기타·미상 포함`)}
         ${kpi(`${top ? top.name : "—"} 관리 점유율`, fmtPct(top ? top.share : null), "", `관리 ${fmtNU(top ? top.units : null, "대")} · 개별 업체 1위 (기타 묶음 제외)`)}
+        ${kpi(`Top ${known.length} 합계 점유율`, fmtPct(share(topSum, run)), "", `기타 ${fmtNU(byMaint.get(iOth) || 0, "대")} · ${fmtPct(share(byMaint.get(iOth) || 0, run))}`)}
         ${kpi("관리업체 미상", fmtN(unknown), "대", `비중 ${fmtPct(share(unknown, run))} · 점유율 분모에는 포함`)}
-        ${kpi("관리 대수 추이", NA, "", "후속 스냅샷 확보 후 계산 (변경·이탈 포함)", false)}
+        ${kpi("업체 변경 · 계약 · 매출", '<span class="calc-na">확인 필요</span>', "", "단일 스냅샷 · 공개 원천에 변경 이력·계약·금액 없음", false)}
       </div>
-      <div class="card span-6"><h2>업체별 유지관리 대수 ${demoTag}</h2><div class="desc">기준일 운행중 · 분모 = 전체 관리 대상(미상 포함)</div>
-        <div class="chart" id="svBar"></div></div>
-      <div class="card span-6"><h2>제조사 설치 기반 대비 자사 관리 ${demoTag}</h2><div class="desc">같은 제조사 설치 대수 중 해당 회사가 직접 관리하는 비율</div>
+      <div class="card span-6"><h2>업체별 유지관리 대수 ${demoTag} ${ASOF_BADGE}</h2><div class="desc">기준일 운행중 · 분모 = 같은 필터의 전체 운행 대수(기타·미상 포함)</div>
+        <div class="chart" id="svBar"></div><div class="note" id="svCheck"></div></div>
+      <div class="card span-6"><h2>제조사 설치 기반 대비 자사 관리 ${demoTag} ${ASOF_BADGE}</h2><div class="desc">같은 제조사 설치 대수 중 같은 법인명 업체가 관리하는 비율 · 계열 법인(예: 오티스서비스엑스퍼트)은 합치지 않음</div>
         <div class="chart" id="svOwn"></div></div>
-      <div class="card span-12"><h2>업체별 관리 현황 ${demoTag}</h2><div class="desc">행을 누르면 해당 업체 선택 · 독립 유지보수사·미상은 제조사 설치 기반이 없어 비교하지 않음</div>
-        <div id="svTable"></div></div>`;
+      ${HAS_SEG ? `<div class="card span-12"><h2>건물용도 세그먼트별 업체 점유율 ${demoTag} ${ASOF_BADGE}</h2><div class="desc">세그먼트 안 비중(100%) · 누르면 세그먼트 필터 · APT / APT外 / STO / 확인 필요</div>
+        <div class="chart" id="svSeg"></div><div class="note" id="svSegCheck"></div></div>` : ""}
+      <div class="card span-12"><h2>지역별 업체 점유율 ${demoTag} ${ASOF_BADGE}</h2><div class="desc">지역(시도) 안 비중 · 칸을 누르면 지역 필터</div>
+        <div class="chart" id="svRegion" style="height:520px"></div></div>
+      <div class="card span-12"><h2>업체별 관리 현황 ${demoTag} ${ASOF_BADGE}</h2><div class="desc">행을 누르면 같은 이름의 제조사 선택(강조만, 분모 불변) · 기타·미상은 제조사 설치 기반이 없어 비교하지 않음</div>
+        <div id="svTable"></div>
+        <div class="note">${otherInfo}${hint}. 미상 = 원본 관리업체 공란. 지사·영업소 표기는 같은 법인명일 때만 표준명으로 합침(config/maintainer_mapping.csv).</div>
+        ${unav.length ? `<div class="note">${unav.map((u) => `${esc(u.item)}: <span class="calc-na">${esc(u.status)}</span> (${esc(u.why)})`).join("<br>")}</div>` : ""}</div>`;
+    document.getElementById("svCheck").innerHTML = `<span class="${sumAll === run ? "" : "calc-na"}">검산: 전체 ${fmtNU(run, "대")} = Top ${known.length} ${fmtN(topSum)} + 기타 ${fmtN(byMaint.get(iOth) || 0)} + 미상 ${fmtN(unknown)}${sumAll === run ? "" : ` (합계 ${fmtN(sumAll)} 불일치)`}</span>`;
     const sorted = rows.slice().sort((a, b) => a.units - b.units);
     chart("svBar", {
-      tooltip: { trigger: "item", formatter: (x) => `${x.name}<br>${tipN(x.value)} · ${(sorted[x.dataIndex].share * 100).toFixed(1)}%` },
+      tooltip: { trigger: "item", formatter: (x) => `${esc(x.name)}<br>${tipN(x.value)} · ${fmtPctTxt(sorted[x.dataIndex].share)}` },
       grid: { left: 8, right: 50, top: 8, bottom: 8, containLabel: true },
       xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: sorted.map((r) => r.name), axisLabel: { color: "#18232D" } },
       series: [{ type: "bar", barMaxWidth: 16, data: sorted.map((r) => ({ value: r.units, itemStyle: { color: mkColor(r.name), opacity: S.maker === null || DIMS.maker[fm] === r.name ? 1 : 0.35 } })),
-        label: { show: true, position: "right", fontSize: 11, formatter: (x) => (sorted[x.dataIndex].share * 100).toFixed(1) + "%" } }],
+        label: { show: true, position: "right", fontSize: 11, formatter: (x) => fmtPctTxt(sorted[x.dataIndex].share) } }],
     }, (e) => { const r = sorted[e.dataIndex]; if (r._click) setState(r._click); });
     const ownRows = rows.filter((r) => r.base !== null);
     chart("svOwn", {
-      tooltip: { trigger: "axis", formatter: (arr) => { const r = ownRows[arr[0].dataIndex]; return `<b>${r.name}</b><br>설치 기반 ${tipN(r.base)}<br>자사 관리 ${tipN(r.own)} · ${r.base ? ((r.own / r.base) * 100).toFixed(1) + "%" : "계산 불가"}`; } },
+      tooltip: { trigger: "axis", formatter: (arr) => { const r = ownRows[arr[0].dataIndex]; return `<b>${esc(r.name)}</b><br>설치 기반 ${tipN(r.base)}<br>자사 관리 ${tipN(r.own)} · ${r.base ? ((r.own / r.base) * 100).toFixed(1) + "%" : "계산 불가"}`; } },
       legend: { top: 0, data: ["설치 기반", "자사 관리"] },
       xAxis: { type: "category", data: ownRows.map((r) => r.name), axisLabel: { ...axisLabel, interval: 0, rotate: 20 } },
       yAxis: { type: "value", axisLabel, splitLine },
       series: [{ name: "설치 기반", type: "bar", barMaxWidth: 22, itemStyle: { color: "#C9D3DB" }, data: ownRows.map((r) => r.base) },
         { name: "자사 관리", type: "bar", barMaxWidth: 22, itemStyle: { color: "#007D75" }, data: ownRows.map((r) => r.own) }],
     });
+    if (HAS_SEG) {
+      const segTot = agg(BASE, { flt: baseFlt(), group: ["bseg"] });
+      const segRows = SEG_ORDER.filter((b) => (segTot.get(b) || 0) > 0);
+      chart("svSeg", {
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (arr) => { const b = segRows[arr[0].dataIndex]; const t = segTot.get(b) || 0;
+          return `<b>${esc(DIMS.bseg[b])}</b> · ${tipN(t)}<br>` + arr.filter((a) => a.data && a.data.n).map((a) => `${a.marker}${esc(a.seriesName)} ${tipN(a.data.n)} · ${a.value.toFixed(1)}%`).join("<br>"); } },
+        legend: { type: "scroll", bottom: 0, textStyle: { fontSize: 11 } },
+        grid: { left: 8, right: 16, top: 8, bottom: 36, containLabel: true },
+        xAxis: { type: "value", max: 100, axisLabel: { ...axisLabel, formatter: "{value}%" }, splitLine },
+        yAxis: { type: "category", data: segRows.map((b) => DIMS.bseg[b]), inverse: true, axisLabel: { color: "#18232D", fontSize: 12 } },
+        series: DIMS.maint.map((m, i) => ({ name: m, type: "bar", stack: "s", barMaxWidth: 26, itemStyle: { color: mkColor(m) },
+          data: segRows.map((b) => { const t = segTot.get(b) || 0; const n = segMt.get(`${b}|${i}`) || 0; return { value: t ? (n / t) * 100 : 0, n }; }) })),
+      }, (e) => setState({ bseg: segRows[e.dataIndex] }));
+      document.getElementById("svSegCheck").innerHTML = `검산: ${segCheck(segTot, run)}`;
+    }
+    const rgMt = agg(BASE, { flt: baseFlt(), group: ["region", "maint"] });
+    const rgTot = agg(BASE, { flt: baseFlt(), group: ["region"] });
+    const rgRows = DIMS.region.map((_, r) => r).filter((r) => (rgTot.get(r) || 0) > 0);
+    const heat = [];
+    rgRows.forEach((r, y) => DIMS.maint.forEach((_, m) => { const t = rgTot.get(r) || 0; const v = rgMt.get(`${r}|${m}`) || 0; heat.push([m, y, t ? +((v / t) * 100).toFixed(1) : "-"]); }));
+    chart("svRegion", {
+      tooltip: { formatter: (x) => { const r = rgRows[x.value[1]]; return `${esc(DIMS.region[r])} · ${esc(DIMS.maint[x.value[0]])}<br>${x.value[2] === "-" ? "계산 불가" : x.value[2] + "% · " + tipN(rgMt.get(`${r}|${x.value[0]}`) || 0) + " / " + tipN(rgTot.get(r) || 0)}`; } },
+      grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
+      xAxis: { type: "category", data: DIMS.maint, axisLabel: { ...axisLabel, interval: 0, rotate: 20, fontSize: 11 }, splitArea: { show: true } },
+      yAxis: { type: "category", data: rgRows.map((r) => DIMS.region[r]), inverse: true, axisLabel: { color: "#18232D", interval: 0 } },
+      visualMap: { min: 0, max: 40, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemHeight: 140,
+        inRange: { color: ["#F4F6F8", "#9FD3CE", "#007D75", "#123C3A"] }, textStyle: { color: "#84909C", fontSize: 11 }, formatter: (v) => Math.round(v) + "%" },
+      series: [{ type: "heatmap", data: heat, label: { show: true, fontSize: 11, formatter: (x) => (x.value[2] === "-" ? "—" : x.value[2]) } }],
+    }, (e) => setState({ region: rgRows[e.value[1]] }));
+    const segCols = HAS_SEG ? SEG_ORDER.map((b) => ({ key: "seg" + b, label: `${DIMS.bseg[b]} 대수`, fmt: fmtN })) : [];
     const cols = [
       { key: "name", label: "관리업체", fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` },
       { key: "units", label: "관리 대수", fmt: fmtN }, { key: "share", label: "점유율", fmt: (v) => fmtPct(v) },
+      ...segCols,
       { key: "base", label: "제조사 설치 기반", fmt: (v) => (v === null ? '<span class="na" title="해당 없음">해당 없음</span>' : fmtN(v)) },
       { key: "own", label: "자사 관리 대수", fmt: (v) => (v === null ? '<span class="na">해당 없음</span>' : fmtN(v)) },
       { key: "ownRate", label: "자사 관리율", fmt: (v) => (v === null ? '<span class="na">해당 없음</span>' : fmtPct(v)) },
     ];
-    document.getElementById("svTable").innerHTML = tableHtml("tSv", cols, rows, { total: { name: "전체", units: run, share: run ? 1 : NaN, base: null, own: null, ownRate: null } });
-    CSV = { name: "service_snapshot", title: "Service 업체별 관리 현황 (기준일 스냅샷)", rows,
+    const total = { name: "전체", units: run, share: run ? 1 : NaN, base: null, own: null, ownRate: null };
+    if (HAS_SEG) SEG_ORDER.forEach((b) => (total["seg" + b] = rows.reduce((a, r) => a + r["seg" + b], 0)));
+    document.getElementById("svTable").innerHTML = tableHtml("tSv", cols, rows, { total });
+    CSV = { name: "service_snapshot", title: `Service 기준일 유지관리 대수 (기준일 ${META.data_as_of || "—"})`, rows,
       cols: [{ label: "관리업체", key: "name" }, { label: "관리 대수", csv: (r) => r.units }, { label: "점유율(%)", csv: (r) => csvPct(r.share) },
+        ...segCols.map((c) => ({ label: c.label, csv: (r) => r[c.key] })),
         { label: "제조사 설치 기반", csv: (r) => csvNum(r.base) }, { label: "자사 관리 대수", csv: (r) => csvNum(r.own) }, { label: "자사 관리율(%)", csv: (r) => csvPct(r.ownRate) }] };
   }
 

@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-14 밤, Claude) · V0.5 Service 시장
+- 정의: GPT 초안 `docs/V0.5_V0.6_DEFINITION_DRAFT.md` V0.5 절. 기준일 유지관리 대수 = 기준일 운행중 고유번호 1회, 표준 업체명 Top 10 + 기타 + 미상, 분모 = 같은 필터 전체(기타·미상 포함), 제조사 선택은 분모 불변
+- 구현: `build_live_data.service_summary()` → `metadata.service`(규칙·Top·기타·미상·업체명 아닌 표기·확인 필요 3종), recon `service`(by_segment, Top 원본 표기). 화면 pageService: KPI 5개, 업체 막대 검산, 자사 관리, 세그먼트별 100% 막대, 지역 히트맵, 표에 세그먼트 열
+- 매핑 검토(합의 전, 코드 미반영): `docs/V0.5_SERVICE_RECONCILIATION.md` 3절, `scripts/export_maintainer_review.py` → docs/analysis 두 CSV
+- 검증: tests/test_service.py, tests/ui_service.js ALL MATCH. 재빌드 명령은 아래 V0.7 명령 그대로
+
 ## 현재 상태 (2026-12-14 저녁, Claude) · 건물용도별 물량 세그먼트 (V0.6·V0.7)
 - 세그먼트 `APT / APT外 / STO / 확인 필요` (Frank 12-14 정정 기준): STO = 건물당 호기수 ≤2 그리고 정격속도 ≤105 m/min, 나머지 중 공동주택 = APT, 그 밖 = APT外. 건물 키 = 주소(괄호 제외), 호기수 = 스냅샷 폐지 제외 대수(+API 신규 ID)
 - 구현: 매핑 `config/building_segment_mapping.csv`, `build_live_data.building_key()/building_segment()`, 큐브 차원 `bseg`(events·base 끝 열), `metadata.building_segment`, recon `building_segment`

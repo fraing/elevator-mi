@@ -1,0 +1,14 @@
+﻿기준일,atchFileId,다운로드 URL,실제 검사일 시작,실제 검사일 끝,실제 행 수,비고
+20181231,FILE_000000002699428,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002699428&fileDetailSn=1,2018-01-02,2018-12-31,948057,cp949 / 10열
+20191231,FILE_000000002700129,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002700129&fileDetailSn=1,2019-01-02,2019-12-31,997148,cp949 / 10열
+20201231,FILE_000000002701459,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002701459&fileDetailSn=1,2020-01-01,2020-12-31,1001114,cp949 / 10열
+20211231,FILE_000000002703680,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002703680&fileDetailSn=1,2021-01-01,2021-12-31,1024133,cp949 / 10열
+20220630,FILE_000000002705340,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002705340&fileDetailSn=1,2022-01-03,2022-06-30,541256,cp949 / 10열 / YYYYMMDD → ISO
+20221231,FILE_000000002706012,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002706012&fileDetailSn=1,2022-07-01,2022-12-31,613258,cp949 / 10열 / YYYYMMDD → ISO
+20230630,FILE_000000002773285,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002773285&fileDetailSn=1,2023-01-01,2023-06-30,627317,cp949 / 11열
+20231231,FILE_000000002875472,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002875472&fileDetailSn=1,2023-07-01,2023-12-31,641720,cp949 / 11열
+20240630,FILE_000000002940833,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000002940833&fileDetailSn=1,2024-01-02,2024-06-30,618955,utf-8-sig / 11열
+20241231,FILE_000000003096988,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000003096988&fileDetailSn=1,2024-07-01,2024-12-31,634630,utf-8-sig / 11열
+20250630,FILE_000000003198942,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000003198942&fileDetailSn=1,2025-01-02,2025-06-30,633642,utf-8-sig / 11열
+20251231,FILE_000000003583602,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000003583602&fileDetailSn=1,2025-07-01,2025-12-31,630908,"utf-8-sig / 11열 / 공란 417,667행 제외"
+20260630,FILE_000000003706276,https://www.data.go.kr/cmm/cmm/fileDownload.do?atchFileId=FILE_000000003706276&fileDetailSn=1,2026-01-01,2026-06-30,621528,utf-8-sig / 11열

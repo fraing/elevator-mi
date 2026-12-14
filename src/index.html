@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elevator Market Intelligence · V0.1 DEMO</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-title">ELEVATOR<br>MARKET INTELLIGENCE</div>
+    <div class="brand-sub">V0.1 프로토타입</div>
+  </div>
+  <nav id="nav"></nav>
+  <div class="sidebar-foot">
+    <div id="dataSrc">데이터: 가상 DEMO</div>
+    <div>차트: Apache ECharts (Apache-2.0)</div>
+  </div>
+</aside>
+
+<div class="main">
+  <header class="topbar">
+    <button class="icon-btn menu-toggle" id="menuToggle" aria-label="메뉴 열기">☰</button>
+    <div class="page-head">
+      <h1 id="pageTitle">Market Overview</h1>
+      <div class="page-sub" id="pageSub"></div>
+    </div>
+    <div class="freshness" id="freshness"></div>
+  </header>
+
+  <div class="demo-banner" id="demoBanner"></div>
+
+  <section class="filters" id="filters" aria-label="공통 필터"></section>
+  <div class="chips" id="chips"></div>
+
+  <main id="page" class="page"></main>
+
+  <footer class="legend-foot">
+    <span><b>—</b> 데이터 없음</span>
+    <span><b>0</b> 실적 0건</span>
+    <span><b>계산 불가</b> 분모가 0 또는 비교 데이터 없음</span>
+    <span>점유율 분모는 제조사 선택과 무관하게 같은 기간·조건의 전체 시장입니다.</span>
+  </footer>
+</div>
+
+<script>/*__ECHARTS__*/</script>
+<script>window.EMI_DATA = /*__DATA__*/;</script>
+<script>/*__APP__*/</script>
+</body>
+</html>

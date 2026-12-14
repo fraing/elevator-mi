@@ -1,0 +1,71 @@
+"""V0.3 계약(docs/DATA_CONTRACT.md) ↔ 서빙 JSON(data/public) 일치 검사 + V0.3 연도별 NI 회귀.
+
+실행: python tests/test_contract_v03.py   (원본 없이 data/public, data/processed 만 읽음)
+"""
+import json, os, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = lambda *a: os.path.join(ROOT, *a)
+M = json.load(open(P("data", "public", "metadata.json"), encoding="utf-8"))
+E = json.load(open(P("data", "public", "events_cube.json"), encoding="utf-8"))
+B = json.load(open(P("data", "public", "base_cube.json"), encoding="utf-8"))
+fails = []
+def check(name, ok, detail=""):
+    print(("OK  " if ok else "FAIL"), name, detail if not ok else "")
+    if not ok: fails.append(name)
+
+months = M["months"]
+# V0.7 (2026-12-14): 설치정보 API가 연동되면 NI·RM·분류 불가 월이 API 마지막 월까지 늘어난다. 스냅샷 기간은 2026-06 그대로.
+API = next((s for s in M["sources"] if s["id"] == "install_api" and str(s["status"]).startswith("연동")), None)
+end = months[-1] if API else "2026-06"
+# V0.7 (2026-12-14): 안전검사이력 API가 연동되면 MOD_M 월도 API 마지막 월까지
+IAPI = next((s for s in M["sources"] if s["id"] == "inspect_api" and str(s["status"]).startswith("연동")), None)
+mk_end = months[-1] if IAPI else "2026-06"
+check("months 2018-01~2026-06 (102) [+API 월]", months[0] == "2018-01" and months[101] == "2026-06" and months[-1] == end, months[:1] + months[-1:])
+check("event_coverage", M.get("event_coverage") == {"NI": ["2018-01", end], "RM": ["2018-01", end],
+                                                   "UNCLASSIFIED": ["2018-01", end], "MOD_M": ["2026-01", mk_end]}, M.get("event_coverage"))
+check("ni_validation.period = 스냅샷 기간", M["ni_validation"]["period"] == ["2018-01", "2026-06"], M["ni_validation"]["period"])
+check("events 열 순서", E["columns"] == ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "n"], E["columns"])
+check("base 열 순서", B["columns"] == ["status", "origin", "mod_hist", "maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "mclass", "n"], B["columns"])
+check("dims 키", sorted(M["dims"]) == sorted(["maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "status", "origin", "mod_hist", "mclass", "kind"]), sorted(M["dims"]))
+check("availability 상태값", all(v["status"] in ("확정", "최초 관측월", "확인 필요", "추정") for v in M["availability"].values()), M["availability"])
+check("availability MOD_T·potential = 추정", M["availability"]["MOD_T"]["status"] == "추정" and M["availability"]["potential"]["status"] == "추정")
+for k in ("history", "scope", "ni_validation"):
+    check(f"metadata.{k} 존재", k in M)
+K = M["dims"]["kind"]
+d = E["data"]
+cov = {K.index(k): (months.index(a), months.index(b)) for k, (a, b) in M["event_coverage"].items()}
+out = [(months[d["ym"][i]], K[d["kind"][i]]) for i in range(E["length"]) if d["kind"][i] not in cov or not (cov[d["kind"][i]][0] <= d["ym"][i] <= cov[d["kind"][i]][1])]
+check("모든 이벤트 행이 유형별 기간 안 (MOD_T 행 없음)", not out, out[:5])
+NV = M["ni_validation"]
+check("ni_validation 키", all(k in NV for k in ["period", "snapshot_by_year", "setup_by_year", "origin_agreement", "subtype_from", "rules", "pass_values"]), list(NV))
+check("snapshot_by_year 필드", all(set(r) == {"year", "origin", "units", "pass_on_install_date", "first_pass_is_install_date", "any_setup_row", "no_setup_row"} for r in NV["snapshot_by_year"]))
+check("setup_by_year 필드", all(set(r) == {"year", "subtype", "codes", "NI", "RM", "invalid", "excluded", "unlinked", "on_install_date"} for r in NV["setup_by_year"]))
+check("합격 허용 목록", NV["pass_values"] == ["합격", "보완후합격"], NV.get("pass_values"))
+check("합격 규칙 기존 문자열 방식과 동일", NV["pass_rule_check"]["disagree"] == 0 and NV["pass_rule_check"]["exact"] == NV["pass_rule_check"]["legacy_string"], NV.get("pass_rule_check"))
+# V0.3 연도별 NI (docs/V0.3_NI_RECONCILIATION.md 4절)
+EXP_NI = {"2018": 41743, "2019": 35686, "2020": 30888, "2021": 31110, "2022": 32016, "2023": 29034, "2024": 26413, "2025": 20117, "2026": 8601}
+ni = K.index("NI"); y = {}
+api_m = {}
+for i in range(E["length"]):
+    if d["kind"][i] == ni:
+        if d["ym"][i] > 101:   # API 월은 따로 센다
+            api_m[months[d["ym"][i]]] = api_m.get(months[d["ym"][i]], 0) + d["n"][i]
+        else:
+            y[months[d["ym"][i]][:4]] = y.get(months[d["ym"][i]][:4], 0) + d["n"][i]
+check("V0.3 연도별 NI (스냅샷 기간)", y == EXP_NI, y)
+if API:
+    R = json.load(open(P("data", "processed", "reconciliation.json"), encoding="utf-8"))["api_install"]
+    RM_ = R.get("monthly_after_mkit_dedup") or R["monthly"]
+    check("API 월 NI = api_install.monthly (M kit 귀속 후)", api_m == {m: v["NI"] for m, v in RM_.items()}, (api_m, RM_))
+    if IAPI:
+        mk = K.index("MOD_M"); api_mk = {}
+        for i in range(E["length"]):
+            if d["kind"][i] == mk and d["ym"][i] > 101:
+                api_mk[months[d["ym"][i]]] = api_mk.get(months[d["ym"][i]], 0) + d["n"][i]
+        X = R["inspect_mkit"]
+        check("API 월 M kit = inspect_mkit.monthly_final", api_mk == X["monthly_final"], (api_mk, X["monthly_final"]))
+        check("API 월 NI + M kit 겹침 = 설치 API NI", sum(v["NI"] for v in RM_.values()) + X["dedup_removed"] == R["NI"], (RM_, X["dedup_removed"], R["NI"]))
+snap = {str(r["year"]): r["units"] for r in NV["snapshot_by_year"] if r["origin"] == "NI"}
+check("검증표 NI = 월별 NI (+2026 M kit 귀속 34)", all(snap[k] == v for k, v in EXP_NI.items() if k != "2026") and snap["2026"] - EXP_NI["2026"] == 34, snap)
+print("\nALL MATCH" if not fails else f"\n{len(fails)} FAIL")
+sys.exit(1 if fails else 0)

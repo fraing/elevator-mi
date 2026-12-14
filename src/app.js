@@ -1,0 +1,1127 @@
+/* Elevator Market Intelligence · V0.3 (LIVE: NI·RM 2018~ 월별, 관측 M kit 2026 상반기 / DEMO 겸용)
+ * 모든 KPI·차트·표·CSV는 아래 agg()가 같은 필터 상태(S)로 계산한 결과만 사용한다.
+ * 데이터 형식은 docs/DATA_CONTRACT.md 참조.
+ */
+(function () {
+  "use strict";
+
+  // ---------- 데이터 준비 ----------
+  const RAW = window.EMI_DATA;
+  const META = RAW.metadata;
+  const DIMS = META.dims;
+  const MONTHS = META.months; // ["2022-01", ...]
+  const IS_DEMO = META.mode === "DEMO";
+
+  function prepCube(c) {
+    const d = {};
+    for (const col of c.columns) {
+      const src = c.data[col];
+      d[col] = col === "n" ? Int32Array.from(src) : (DIMS[col] && DIMS[col].length > 255 ? Uint16Array.from(src) : Uint8Array.from(src));
+    }
+    return { length: c.length, d };
+  }
+  const EV = prepCube(RAW.events);
+  const BASE = prepCube(RAW.base);
+
+  const KIND = Object.fromEntries(DIMS.kind.map((k, i) => [k, i]));
+  const STATUS_RUN = DIMS.status.indexOf("운행중");
+  const MK_HD = META.focus_maker !== undefined ? META.focus_maker : DIMS.maker.indexOf("현대엘리베이터");
+  const MAKER_COLORS = {
+    "현대엘리베이터": "#007D75", "오티스": "#4978AD", "TK엘리베이터": "#9A7DBA",
+    "미쓰비시": "#D08C3C", "쉰들러": "#5FA35A", "기타": "#B4BEC8", "미상": "#D9DEE3",
+    "독립 유지보수사": "#7C8B96",
+  };
+  const mkColor = (name) => (META.colors && META.colors[name]) || MAKER_COLORS[name] || "#B4BEC8";
+  const SERIES = ["#007D75", "#4978AD", "#9A7DBA", "#D08C3C", "#5FA35A", "#C76B8B", "#B4BEC8", "#6CB4C9", "#8C7B5E"];
+
+  // ---------- 상태 ----------
+  const FILTER_DIMS = [
+    ["region", "지역(시도)"], ["btype", "건물용도"], ["etype", "승강기 종류"],
+    ["speed", "정격속도(m/min)"], ["floors", "운행층수"], ["load", "적재하중"], ["age", "설치 경과연수"],
+  ];
+  const lastYm = MONTHS[MONTHS.length - 1];
+  const DEFAULT = {
+    page: "overview", year: +lastYm.slice(0, 4), month: +lastYm.slice(5), mode: "YTD", compare: "yoy",
+    maker: null, region: null, btype: null, etype: null, speed: null, floors: null, load: null, age: null,
+  };
+  let S = Object.assign({}, DEFAULT);
+  const local = { niSpec: "speed", niYear: "Y", niDrill: "btype", modSeg: "MOD", potOrigin: "ALL", sort: {} };
+
+  // ---------- 기간 ----------
+  const ymIndex = Object.fromEntries(MONTHS.map((m, i) => [m, i]));
+  const ymKey = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
+  function periodMonthNums(mode, m) {
+    if (mode === "M") return [m];
+    if (mode === "Q") { const q = Math.ceil(m / 3); return [q * 3 - 2, q * 3 - 1, q * 3]; }
+    if (mode === "YTD") return Array.from({ length: m }, (_, i) => i + 1);
+    return Array.from({ length: 12 }, (_, i) => i + 1);
+  }
+  const MODE_LABEL = { M: "월간", Q: "분기", YTD: "YTD", Y: "연간" };
+  function period() {
+    const nums = periodMonthNums(S.mode, S.month);
+    const cur = nums.map((m) => ymIndex[ymKey(S.year, m)]).filter((v) => v !== undefined);
+    const curNums = nums.filter((m) => ymIndex[ymKey(S.year, m)] !== undefined);
+    let cmp = null, cmpLabel;
+    if (S.compare === "yoy") {
+      cmpLabel = "전년 동기";
+      const idx = curNums.map((m) => ymIndex[ymKey(S.year - 1, m)]);
+      cmp = curNums.length && idx.every((v) => v !== undefined) ? idx : null;
+    } else {
+      cmpLabel = "직전 기간";
+      const len = nums.length;
+      const first = nums[0];
+      const idx = curNums.map((m) => {
+        const t = S.year * 12 + (m - 1) - len; return ymIndex[ymKey(Math.floor(t / 12), (t % 12) + 1)];
+      });
+      void first;
+      cmp = curNums.length && idx.every((v) => v !== undefined) ? idx : null;
+    }
+    let label;
+    const q = Math.ceil(S.month / 3);
+    if (S.mode === "M") label = `${S.year}년 ${S.month}월`;
+    else if (S.mode === "Q") label = `${S.year}년 ${q}분기`;
+    else if (S.mode === "YTD") label = `${S.year}년 1~${S.month}월 누적`;
+    else label = `${S.year}년 연간`;
+    if (cur.length && cur.length < nums.length) label += ` (자료 있는 ${curNums[0]}~${curNums[curNums.length - 1]}월)`;
+    const endIdx = cur.length ? cur[cur.length - 1] : null;
+    return { cur, cmp, label, cmpLabel, endIdx, curNums };
+  }
+
+  // ---------- 집계 ----------
+  // flt: {col: index}  (null이면 미적용). ym/kind: 배열(허용값). group: 열 이름 배열.
+  function agg(cube, { flt = {}, ym = null, kind = null, group = [] } = {}) {
+    const D = cube.d, L = cube.length, N = D.n;
+    const checks = [];
+    for (const k in flt) if (flt[k] !== null && flt[k] !== undefined && D[k]) checks.push([D[k], flt[k]]);
+    const mask = (col, vals) => { if (!vals) return null; const m = new Uint8Array(256); vals.forEach((v) => (m[v] = 1)); return [D[col], m]; };
+    const masks = [mask("ym", ym), mask("kind", kind)].filter(Boolean);
+    const G = group.map((g) => D[g]);
+    const res = group.length ? new Map() : null;
+    let total = 0;
+    outer: for (let i = 0; i < L; i++) {
+      for (let j = 0; j < checks.length; j++) if (checks[j][0][i] !== checks[j][1]) continue outer;
+      for (let j = 0; j < masks.length; j++) if (!masks[j][1][masks[j][0][i]]) continue outer;
+      const n = N[i];
+      if (res) {
+        const key = G.length === 1 ? G[0][i] : G.map((a) => a[i]).join("|");
+        res.set(key, (res.get(key) || 0) + n);
+      } else total += n;
+    }
+    return res || total;
+  }
+  // 이벤트 큐브 공통 필터(경과연수 제외), 설치 기반 큐브 필터(경과연수 포함)
+  function evFlt(withMaker) {
+    const f = { region: S.region, btype: S.btype, etype: S.etype, speed: S.speed, floors: S.floors, load: S.load };
+    if (withMaker) f.maker = withMaker;
+    return f;
+  }
+  function baseFlt(extra) {
+    return Object.assign({ status: STATUS_RUN, region: S.region, btype: S.btype, etype: S.etype, speed: S.speed,
+      floors: S.floors, load: S.load, age: S.age }, extra || {});
+  }
+  // 세그먼트 정의 (2026-12-11 확정): NI / RM / MOD(M kit, T kit)
+  const MOD_ALL = [KIND.MOD_M, KIND.MOD_T];
+  // 잠재 RM·MOD: 최초설치일=설치일(NI) 승강기 중 15~23년차, 3단계 주홍색
+  const POT_BANDS = [DIMS.age.indexOf("15~17년"), DIMS.age.indexOf("18~20년"), DIMS.age.indexOf("21~23년")];
+  const POT_LABELS = ["15~17년차", "18~20년차", "21~23년차"];
+  const POT_COLORS = ["#FFC4A3", "#FF8A4C", "#E8590C"];
+  const ORIGIN_NI = DIMS.origin.indexOf("최초설치일=설치일");
+  const ORIGIN_RM = DIMS.origin.indexOf("최초설치일≠설치일");
+  // 잠재 RM·MOD 대상 (2026-12-11 확정): NI는 최초설치일, RM은 교체 설치일 기준 만 경과연수(cycle_age)
+  const HAS_CYCLE = !!DIMS.cycle_age;
+  const POT_AGE = HAS_CYCLE ? "cycle_age" : "age";
+  const POT_SCOPE = HAS_CYCLE ? "NI(최초설치일 기준) + RM(교체 설치일 기준)" : "NI 승강기";
+  function potFlt(extra) {
+    if (!HAS_CYCLE) return baseFlt(Object.assign({ origin: ORIGIN_NI }, extra || {}));
+    const po = S.page === "mod" ? local.potOrigin : "ALL"; // NI·RM 구분 조회는 RM·MOD 화면에서만
+    const f = baseFlt(Object.assign(po === "NI" ? { origin: ORIGIN_NI } : po === "RM" ? { origin: ORIGIN_RM } : {}, extra || {})); f.cycle_age = f.age; delete f.age; return f; // 판정 불가 origin은 cycle_age "미상"이라 자동 제외
+  }
+  // 24년 이상: 법정 조치 기한(24년)이 지나 실질 잠재 시장이 아님 → 그래프에는 회색으로 표시, 잠재 합계에서 제외
+  const OVER_BAND = DIMS.age.indexOf("24년 이상");
+  const CHART_BANDS = POT_BANDS.concat([OVER_BAND]);
+  const CHART_LABELS = POT_LABELS.concat(["24년 이상"]);
+  const CHART_COLORS = POT_COLORS.concat(["#C3CAD1"]);
+  // MOD 이력이 있는 승강기는 잠재 시장 화면에서 집계·표시하지 않음 (2026-12-11 사용자 확정)
+  const NO_MOD = DIMS.mod_hist.indexOf("MOD 이력 없음");
+  // 지표별 가용성 (V0.2 계약 변경안): "확인 필요" 지표는 0으로 그리지 않는다
+  const AV = META.availability || {};
+  // 기준일 시장 분류 (2026-12-14 NI·RM 공통): mclass 차원이 있으면 M kit·잠재 추정·확인 필요·T kit 추정을 이 값으로 집계
+  const MC = DIMS.mclass ? { M: DIMS.mclass.indexOf("M kit"), POT: DIMS.mclass.indexOf("잠재 추정"), CHK: DIMS.mclass.indexOf("확인 필요"),
+    K: DIMS.mclass.findIndex((x) => x.startsWith("T kit")), OBS24: DIMS.mclass.indexOf("24년 이상 수시 관측") } : null;
+  const K_MODE = !!(MC && AV.MOD_T && AV.MOD_T.status === "추정");  // T kit = 기준일 추정 물량 (2026-12-14)
+  const K_LABEL = "T kit 추정 · 공개 이력 미관측";
+  const T_UNVERIFIED = K_MODE || !!(AV.MOD_T && AV.MOD_T.status === "확인 필요");  // T kit 월별 실적은 없음
+  const POT_UNVERIFIED = !!(AV.potential && AV.potential.status === "확인 필요");
+  const M_OBSERVED = !!(AV.MOD_M && AV.MOD_M.status === "최초 관측월");
+  const UNVER = DIMS.mod_hist.indexOf("확인 필요");
+  const CHECK = (why) => `<span class="calc-na" title="${esc(why || "근거 자료 확보 전")}">확인 필요</span>`;
+  // T kit 미확인 기간에는 통합 MOD 대신 관측 M kit만 보여 준다
+  const MOD_KINDS = T_UNVERIFIED ? [KIND.MOD_M] : MOD_ALL;
+  const MOD_NAME = T_UNVERIFIED ? "M kit" : "MOD";
+  const MK_NOTE = M_OBSERVED ? " (최초 관측월)" : "";
+  // 잠재 막대: 15~23년 = 잠재 추정(공개 이력 수시 미관측), 24년 이상(회색) = T kit 추정. mclass가 없으면 예전 mod_hist 기준
+  function potAgeMap(extra, group) {
+    const g = group || [POT_AGE];
+    if (!MC) return agg(BASE, { flt: potFlt(Object.assign({ mod_hist: NO_MOD }, extra || {})), group: g });
+    const a = agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.POT }, extra || {})), group: g });
+    agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.K }, extra || {})), group: g }).forEach((v, k) => a.set(k, (a.get(k) || 0) + v));
+    return a;
+  }
+  const mcSum = (cls) => (MC ? agg(BASE, { flt: potFlt({ mclass: cls }) }) : null);
+  // 유형별 월별 실적 기간 (V0.3): metadata.event_coverage 밖의 월은 0이 아니라 "데이터 없음"
+  const EVCOV = {};
+  Object.entries(META.event_coverage || {}).forEach(([k, [a, b]]) => { if (KIND[k] !== undefined) EVCOV[KIND[k]] = [ymIndex[a] ?? 0, ymIndex[b] ?? MONTHS.length - 1]; });
+  // LIVE(event_coverage 있음)에서 키가 없는 유형(MOD_T 등)은 월별 미제공 → "—". 예전 JSON·DEMO만 전 기간 가용으로 본다 (V0.3 계약 검토 후속)
+  const HAS_EVCOV = !!META.event_coverage;
+  const API_SRC = (META.sources || []).find((x) => x.id === "install_api" && String(x.status || "").startsWith("연동")) || null;
+  const API_FROM = API_SRC && META.data_as_of ? MONTHS.findIndex((m) => m > META.data_as_of.slice(0, 7)) : -1;
+  const API_ON = API_FROM >= 0;
+  const API_RANGE = API_ON ? (API_FROM === MONTHS.length - 1 ? MONTHS[API_FROM] : `${MONTHS[API_FROM]}~${MONTHS[MONTHS.length - 1]}`) : "";
+  const IAPI_ON = API_ON && (META.sources || []).some((x) => x.id === "inspect_api" && String(x.status || "").startsWith("연동"));
+  const IAPI_NOTE = IAPI_ON ? `M kit ${API_RANGE}은 안전검사이력 API 수집분(이후 승인될 검사가 더해질 수 있음)` : "";
+  const API_NOTE = API_ON ? `${API_RANGE}은 설치정보 API 수집분, 이전 월(전년 동월 포함)은 ${META.data_as_of} 설치 스냅샷` : "";
+  const covered = (kind, i) => { const c = EVCOV[kind]; return c ? i >= c[0] && i <= c[1] : !HAS_EVCOV; };
+  const allCovered = (kinds, months) => kinds.every((k) => months.every((i) => covered(k, i)));
+  function evSum(kinds, months, extraFlt) {
+    if (!months || !months.length || !allCovered(kinds, months)) return null;
+    return agg(EV, { flt: Object.assign(evFlt(), extraFlt || {}), ym: months, kind: kinds });
+  }
+  function evBy(kinds, months, group, extraFlt) {
+    if (!months || !months.length || !allCovered(kinds, months)) return null;
+    return agg(EV, { flt: Object.assign(evFlt(), extraFlt || {}), ym: months, kind: kinds, group });
+  }
+
+  // ---------- 표시 형식 ----------
+  const NA = '<span class="na" title="데이터 없음">—</span>';
+  const CALC_NA = (why) => `<span class="calc-na" title="${why || "분모가 0이거나 비교 데이터 없음"}">계산 불가</span>`;
+  const fmtN = (v) => (v === null || v === undefined ? NA : v.toLocaleString("ko-KR"));
+  const fmtNU = (v, u) => (v === null || v === undefined ? NA : v.toLocaleString("ko-KR") + u);
+  const share = (num, den) => (num === null || den === null || den === undefined ? null : den === 0 ? NaN : num / den);
+  const growth = (cur, prev) => (cur === null || prev === null || prev === undefined ? null : prev === 0 ? NaN : cur / prev - 1);
+  const fmtPct = (v, digits = 1) => (v === null ? NA : Number.isNaN(v) ? CALC_NA() : (v * 100).toFixed(digits) + "%");
+  const fmtSigned = (v, unit, digits = 1) => {
+    if (v === null) return '<span class="na" title="데이터 없음 또는 비교 데이터 없음">—</span>';
+    if (Number.isNaN(v)) return CALC_NA("분모가 0");
+    const x = v * 100; const cls = x > 0 ? "up" : x < 0 ? "down" : "";
+    return `<span class="${cls}">${x > 0 ? "+" : ""}${x.toFixed(digits)}${unit}</span>`;
+  };
+  const fmtYoY = (v) => fmtSigned(v, "%");
+  const fmtPp = (v) => fmtSigned(v, "%p");
+  const ppDiff = (a, b) => (a === null || b === null ? null : Number.isNaN(a) || Number.isNaN(b) ? NaN : a - b);
+  const csvNum = (v) => (v === null || v === undefined ? "" : v);
+  const csvPct = (v) => (v === null || v === undefined ? "" : Number.isNaN(v) ? "계산 불가" : (v * 100).toFixed(2));
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const demoTag = IS_DEMO ? '<span class="badge-demo">DEMO</span>' : "";
+
+  // ---------- 차트 ----------
+  const charts = [];
+  function chart(id, option, onClick) {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    const c = echarts.init(el, null, { renderer: "canvas" });
+    const base = {
+      textStyle: { fontFamily: getComputedStyle(document.body).fontFamily, color: "#18232D" },
+      grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+      animation: false,
+    };
+    c.setOption(Object.assign(base, option));
+    if (onClick) c.on("click", onClick);
+    charts.push(c);
+    return c;
+  }
+  window.addEventListener("resize", () => charts.forEach((c) => c.resize()));
+  const axisLabel = { color: "#84909C", fontSize: 11 };
+  const splitLine = { lineStyle: { color: "#EEF1F3" } };
+  const tipN = (v) => (v === null || v === undefined || v === "-" ? "데이터 없음" : Number(v).toLocaleString("ko-KR") + "대");
+
+  // ---------- 공통 UI ----------
+  const PAGES = [
+    ["overview", "Market Overview", "NI·RM·MOD·서비스 시장 요약"],
+    ["ni", "NI Market", "신규 설치 시장"],
+    ["mod", "RM·MOD Market", "RM 실적, MOD(M kit) 실적, T kit 추정과 잠재 시장"],
+    ["service", "Service Market", "유지관리 시장 (기준일 스냅샷)"],
+    ["competitor", "Competitor Analysis", "제조사별 점유율과 세그먼트 강점"],
+    ["segment", "Segment Analysis", "건물용도·사양·STO 조건 분석", "soon"],
+    ["regional", "Regional Analysis", "시도·시군구 분포", "soon"],
+    ["explorer", "Data Explorer", "원천·정제 데이터 조회"],
+    ["datamgmt", "Data Management", "출처·기준일·품질 상태"],
+  ];
+  function renderNav() {
+    document.getElementById("nav").innerHTML = PAGES.map(([id, name, , flag], i) =>
+      `<a href="#${id}" data-page="${id}" class="${S.page === id ? "active" : ""}">
+        <span class="num">${String(i + 1).padStart(2, "0")}</span>${name}${flag === "soon" ? '<span class="tag">준비 중</span>' : ""}</a>`).join("");
+  }
+
+  function renderFreshness() {
+    const asOf = META.data_as_of;
+    const ok = META.last_success_at;
+    document.getElementById("freshness").innerHTML = `
+      <div class="fresh-item"><span class="k">${API_ON ? "설치 스냅샷 기준일" : "자료 기준일"}</span><span class="v ${asOf ? "" : "none"}">${asOf || "미연동"}</span></div>
+      ${API_ON ? `<div class="fresh-item"><span class="k">API 반영</span><span class="v">${API_RANGE} (NI·RM${IAPI_ON ? "·M kit" : ""})</span></div>` : ""}
+      ${!IS_DEMO && META.coverage && META.coverage.inspection ? `<div class="fresh-item"><span class="k">검사 이력</span><span class="v">~${esc(String(META.coverage.inspection[META.coverage.inspection.length - 1]))}</span></div>` : ""}
+      <div class="fresh-item"><span class="k">${API_ON ? "설치 API 수집 성공" : "마지막 수집 성공"}</span><span class="v ${ok ? "" : "none"}">${ok || "수집 이력 없음"}</span></div>
+      ${IS_DEMO ? `<div class="fresh-item"><span class="k">DEMO 생성</span><span class="v">${META.generated_at.slice(0, 10)}</span></div>` : ""}`;
+    document.getElementById("demoBanner").innerHTML = IS_DEMO
+      ? `<b>DEMO</b> · 화면의 수치는 모두 가상 값입니다. 실제 시장 실적이나 공단 공식 통계가 아니며, 실제 데이터는 아직 연결되지 않았습니다. (DEMO 기준월 ${META.reference_month})`
+      : "";
+    document.getElementById("demoBanner").style.display = IS_DEMO ? "" : "none";
+    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.7 실데이터 · 설치 API ${MONTHS[API_FROM]}~` : "V0.3 실데이터 · NI 상세");
+    const src = document.getElementById("dataSrc"); if (src) src.textContent = IS_DEMO ? "데이터: 가상 DEMO" : `데이터: 공공데이터포털 · 기준일 ${META.data_as_of}`;
+    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.3"}`;
+  }
+
+  function opt(v, label, cur) { return `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${esc(label)}</option>`; }
+  function renderFilters() {
+    const years = [...new Set(MONTHS.map((m) => +m.slice(0, 4)))];
+    const sel = (key, label, options, hint) => `<label>${label}${hint ? ` <span class="hint">${hint}</span>` : ""}
+      <select data-key="${key}" class="${S[key] !== null && S[key] !== DEFAULT[key] ? "set" : ""}">${options}</select></label>`;
+    const dimOpts = (key, all) => opt("", all || "전체", S[key] === null ? "" : S[key]) + DIMS[key].map((n, i) => opt(i, n, S[key])).join("");
+    document.getElementById("filters").innerHTML =
+      sel("year", "연도", years.map((y) => opt(y, y + "년", S.year)).join("")) +
+      sel("month", "기준 월", Array.from({ length: 12 }, (_, i) => opt(i + 1, i + 1 + "월", S.month)).join("")) +
+      sel("mode", "집계 단위", ["YTD", "M", "Q", "Y"].map((m) => opt(m, MODE_LABEL[m], S.mode)).join("")) +
+      sel("compare", "비교 기준", opt("yoy", "전년 동기", S.compare) + opt("prev", "직전 기간 (전월·전분기)", S.compare)) +
+      sel("maker", "제조사·업체", opt("", "전체", S.maker === null ? "" : S.maker) + DIMS.maker.map((n, i) => opt(i, n, S.maker)).join(""), "분모 유지") +
+      FILTER_DIMS.map(([k, l]) => (k === "age" && HAS_CYCLE && S.page === "mod"
+        ? sel(k, "최근 설치·교체 후 경과연수", dimOpts(k), "잠재시장")
+        : sel(k, l, dimOpts(k), k === "age" ? "운행 대수 지표만" : ""))).join("") +
+      `<div class="filter-actions"><button class="btn" id="btnReset">필터 초기화</button><button class="btn primary" id="btnCsv">CSV 다운로드</button></div>`;
+  }
+
+  function renderChips() {
+    const chips = [];
+    if (S.maker !== null) chips.push(["maker", "제조사: " + DIMS.maker[S.maker]]);
+    FILTER_DIMS.forEach(([k, l]) => { if (S[k] !== null) chips.push([k, `${k === "age" && HAS_CYCLE && S.page === "mod" ? "최근 설치·교체 후 경과연수" : l}: ${DIMS[k][S[k]]}`]); });
+    document.getElementById("chips").innerHTML = chips.map(([k, t]) =>
+      `<span class="chip">${esc(t)}<button data-clear="${k}" title="이 조건 해제">×</button></span>`).join("");
+  }
+
+  function conditionText() {
+    const p = period();
+    const parts = [`기간: ${p.label}`, `비교: ${p.cmpLabel}`, `제조사: ${S.maker === null ? "전체" : DIMS.maker[S.maker]}`];
+    FILTER_DIMS.forEach(([k, l]) => parts.push(`${l}: ${S[k] === null ? "전체" : DIMS[k][S[k]]}`));
+    return parts.join(" / ");
+  }
+
+  // ---------- 표 ----------
+  // cols: [{key,label,fmt?,csv?}], rows: [{..., _focus, _click}]
+  function tableHtml(id, cols, rows, opts = {}) {
+    const sort = local.sort[id];
+    let sorted = rows.slice();
+    if (sort) {
+      sorted.sort((a, b) => {
+        const x = a[sort.key], y = b[sort.key];
+        const nx = x === null || Number.isNaN(x) ? -Infinity : x, ny = y === null || Number.isNaN(y) ? -Infinity : y;
+        const r = typeof nx === "string" ? String(nx).localeCompare(String(ny), "ko") : nx - ny;
+        return sort.asc ? r : -r;
+      });
+    }
+    const head = cols.map((c) => `<th data-sort="${id}|${c.key}" class="${c.left ? "l " : ""}${sort && sort.key === c.key ? "sorted" + (sort.asc ? " asc" : "") : ""}">${c.label}</th>`).join("");
+    const body = sorted.map((r) => `<tr class="${r._focus ? "focus" : ""} ${r._click ? "clickable" : ""}" ${r._click ? `data-click='${JSON.stringify(r._click)}'` : ""}>` +
+      cols.map((c) => `<td class="${c.left ? "l" : ""}">${c.fmt ? c.fmt(r[c.key], r) : esc(r[c.key])}</td>`).join("") + "</tr>").join("");
+    const total = opts.total ? `<tr class="total">${cols.map((c) => `<td class="${c.left ? "l" : ""}">${c.fmt ? c.fmt(opts.total[c.key], opts.total) : esc(opts.total[c.key] ?? "")}</td>`).join("")}</tr>` : "";
+    return `<div class="table-wrap"><table class="data" id="${id}"><thead><tr>${head}</tr></thead><tbody>${body}${total}</tbody></table></div>`;
+  }
+
+  // 페이지가 CSV로 내보낼 표를 등록
+  let CSV = null; // {name, cols:[{label, csv(row)}], rows}
+  const CSV_CUR = () => CSV;
+
+  function downloadCsv(which) {
+    const CSV = which || CSV_CUR();
+    if (!CSV) { alertInline("이 화면에는 내보낼 데이터가 없습니다."); return; }
+    const lines = [];
+    lines.push(`# ${CSV.title}`);
+    lines.push(`# 조건: ${conditionText()}`);
+    if (IS_DEMO) lines.push("# DEMO 가상 수치 · 실제 실적 아님");
+    lines.push(CSV.cols.map((c) => c.label).join(","));
+    CSV.rows.forEach((r) => lines.push(CSV.cols.map((c) => {
+      const v = c.csv ? c.csv(r) : r[c.key];
+      const s = v === null || v === undefined ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    }).join(",")));
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    const p = period();
+    a.download = `${CSV.name}_${S.year}${String(S.month).padStart(2, "0")}_${S.mode}${IS_DEMO ? "_DEMO" : ""}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    void p;
+  }
+  function alertInline(msg) {
+    const b = document.getElementById("demoBanner");
+    const prev = b.innerHTML; b.style.display = ""; b.innerHTML = esc(msg);
+    setTimeout(() => { b.innerHTML = prev; renderFreshness(); }, 2500);
+  }
+
+  function kpi(label, value, unit, sub, demo = true) {
+    return `<div class="kpi"><div class="label">${label}${demo ? demoTag : ""}</div>
+      <div class="value">${value}${unit && !/class="(na|calc-na)"/.test(value) ? `<span class="unit">${unit}</span>` : ""}</div>
+      <div class="sub">${sub || "&nbsp;"}</div></div>`;
+  }
+
+  // 제조사별 당기/비교 실적과 점유율 행 생성 (분모 = 같은 조건 전체 시장)
+  function makerRows(kinds, p) {
+    const cur = evBy(kinds, p.cur, ["maker"]);
+    const prv = evBy(kinds, p.cmp, ["maker"]);
+    const curT = cur ? [...cur.values()].reduce((a, b) => a + b, 0) : null;
+    const prvT = prv ? [...prv.values()].reduce((a, b) => a + b, 0) : null;
+    const rows = DIMS.maker.map((name, i) => {
+      const c = cur ? cur.get(i) || 0 : null;
+      const v = prv ? prv.get(i) || 0 : null;
+      const sh = share(c, curT), shp = share(v, prvT);
+      return { maker: name, idx: i, cur: c, prev: v, yoy: growth(c, v), share: sh, prevShare: shp, dpp: ppDiff(sh, shp),
+        _focus: S.maker === i, _click: { maker: i } };
+    });
+    return { rows, curT, prvT };
+  }
+  const focusMaker = () => (S.maker === null ? MK_HD : S.maker);
+
+  // ---------- 페이지: Overview ----------
+  function pageOverview(el) {
+    const p = period();
+    const ni = evSum([KIND.NI], p.cur), niP = evSum([KIND.NI], p.cmp);
+    const rm = evSum([KIND.RM], p.cur), rmP = evSum([KIND.RM], p.cmp);
+    const mod = evSum(MOD_ALL, p.cur), modP = evSum(MOD_ALL, p.cmp);
+    const modM = evSum([KIND.MOD_M], p.cur), modT = evSum([KIND.MOD_T], p.cur);
+    const unc = evSum([KIND.UNCLASSIFIED], p.cur);
+    const fm = focusMaker();
+    const fmNi = evSum([KIND.NI], p.cur, { maker: fm }), fmNiP = evSum([KIND.NI], p.cmp, { maker: fm });
+    const fmSh = share(fmNi, ni), fmShP = share(fmNiP, niP);
+    const run = agg(BASE, { flt: baseFlt() });
+    const potMap = potAgeMap();
+    const pot = POT_BANDS.reduce((a, k) => a + (potMap.get(k) || 0), 0);
+    const kTot = K_MODE ? mcSum(MC.K) : null, chkTot = K_MODE ? mcSum(MC.CHK) : null;
+    const unvMap = UNVER >= 0 ? agg(BASE, { flt: potFlt({ mod_hist: UNVER }), group: [POT_AGE] }) : new Map();
+    const unv = POT_BANDS.reduce((a, k) => a + (unvMap.get(k) || 0), 0);
+    const maint = agg(BASE, { flt: baseFlt(), group: ["maint"] });
+    const fmMaintIdx = DIMS.maint.indexOf(DIMS.maker[fm]);
+    const fmMaint = fmMaintIdx >= 0 ? maint.get(fmMaintIdx) || 0 : null;
+
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi(`NI 시장 · ${MODE_LABEL[S.mode]}`, fmtN(ni), "대", `${p.cmpLabel} ${fmtYoY(growth(ni, niP))}`)}
+        ${kpi(`RM 시장 · ${MODE_LABEL[S.mode]}`, fmtN(rm), "대", `${p.cmpLabel} ${fmtYoY(growth(rm, rmP))}`)}
+        ${K_MODE
+          ? kpi(`MOD M kit · ${MODE_LABEL[S.mode]}`, fmtN(modM), "대", `최초 관측월 · ${p.cmpLabel} ${fmtYoY(growth(modM, evSum([KIND.MOD_M], p.cmp)))} · T kit 추정 ${fmtNU(kTot, "대")}는 기준일 물량`)
+          : T_UNVERIFIED
+          ? kpi(`MOD 시장 · ${MODE_LABEL[S.mode]}`, CHECK(AV.MOD_T.basis), "", `M kit${MK_NOTE} ${fmtNU(modM, "대")} · T kit 확인 필요`)
+          : kpi(`MOD 시장 · ${MODE_LABEL[S.mode]}`, fmtN(mod), "대", `${p.cmpLabel} ${fmtYoY(growth(mod, modP))} · M kit ${fmtNU(modM, "")} / T kit ${fmtNU(modT, "")}`)}
+        ${kpi("Service 관리 대수 (운행중)", fmtN(run), "대", `${DIMS.maker[fm]} 관리 ${fmtNU(fmMaint, "대")} · 점유율 ${fmtPct(share(fmMaint, run))}`)}
+        ${kpi(`${DIMS.maker[fm]} NI M/S`, fmtPct(fmSh), "", `${p.cmpLabel} 대비 ${fmtPp(ppDiff(fmSh, fmShP))}`)}
+        ${POT_UNVERIFIED
+          ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(pot, "대")} · 이력 미확인 ${fmtNU(unv, "대")}`)
+          : K_MODE ? kpi("잠재 RM·MOD 추정 (15~23년차)", fmtN(pot), "대", `공개 이력 수시 미관측 · 확인 필요 ${fmtNU(chkTot, "대")} 별도 · 운행 대수의 ${fmtPct(share(pot, run))}`)
+          : kpi("잠재 RM·MOD (15~23년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
+      </div>
+      <div class="card span-8"><div class="card-head"><div><h2>월별 NI·RM·MOD 추이 ${demoTag}</h2>
+        <div class="desc">최근 24개월 · 기준월 ${p.endIdx !== null ? MONTHS[p.endIdx] : "—"}까지 · ${META.event_coverage && META.event_coverage.MOD_M ? `M kit 월별 실적은 ${META.event_coverage.MOD_M[0]}부터 · ` : ""}${K_MODE ? `M kit${MK_NOTE} · T kit 추정은 기준일 물량이라 추이에 없음` : T_UNVERIFIED ? `M kit${MK_NOTE}만 표시, T kit 확인 필요` : "MOD = M kit + T kit"}</div></div></div>
+        <div class="chart" id="ovTrend"></div></div>
+      <div class="card span-4"><h2>제조사별 NI 점유율 ${demoTag}</h2><div class="desc">${p.label} · 막대를 누르면 제조사 선택</div>
+        <div class="chart" id="ovShare"></div></div>
+      <div class="card span-6"><h2>건물용도별 NI 규모 ${demoTag}</h2><div class="desc">${p.label} · 막대를 누르면 해당 용도로 좁혀 봅니다</div>
+        <div class="chart short" id="ovBtype"></div></div>
+      <div class="card span-6"><h2>요약 지표 ${demoTag}</h2><div class="desc">${p.label} vs ${p.cmpLabel}</div><div id="ovTable"></div></div>`;
+
+    // 추이
+    const end = p.endIdx;
+    if (end === null) {
+      document.getElementById("ovTrend").outerHTML = `<div class="empty"><div class="big">선택한 기간에 데이터가 없습니다</div>기준 월을 바꿔 보세요.</div>`;
+    } else {
+      const idx = []; for (let i = Math.max(0, end - 23); i <= end; i++) idx.push(i);
+      const niM = agg(EV, { flt: evFlt(), ym: idx, kind: [KIND.NI], group: ["ym"] });
+      const rmMo = agg(EV, { flt: evFlt(), ym: idx, kind: [KIND.RM], group: ["ym"] });
+      const modMo = agg(EV, { flt: evFlt(), ym: idx, kind: MOD_KINDS, group: ["ym"] });
+      chart("ovTrend", {
+        tooltip: { trigger: "axis", valueFormatter: tipN },
+        legend: { top: 0, right: 0, data: ["NI", "RM", MOD_NAME] },
+        xAxis: { type: "category", data: idx.map((i) => MONTHS[i].replace("-", ".")), axisLabel },
+        yAxis: { type: "value", axisLabel, splitLine },
+        series: [
+          { name: "NI", type: "bar", data: idx.map((i) => niM.get(i) || 0), itemStyle: { color: "#007D75" }, barMaxWidth: 18 },
+          { name: "RM", type: "line", data: idx.map((i) => rmMo.get(i) || 0), itemStyle: { color: "#4978AD" }, symbolSize: 5 },
+          { name: MOD_NAME, type: "line", data: idx.map((i) => (allCovered(MOD_KINDS, [i]) ? modMo.get(i) || 0 : null)), itemStyle: { color: "#E8590C" }, symbolSize: 5 },
+        ],
+      });
+    }
+    // 제조사 점유율
+    const mr = makerRows([KIND.NI], p);
+    const shRows = mr.rows.filter((r) => r.cur !== null).sort((a, b) => a.cur - b.cur);
+    chart("ovShare", {
+      tooltip: { trigger: "item", formatter: (x) => `${x.name}<br>${tipN(shRows[x.dataIndex].cur)} · ${(x.value * 100).toFixed(1)}%` },
+      grid: { left: 8, right: 44, top: 8, bottom: 8, containLabel: true },
+      xAxis: { type: "value", axisLabel: { ...axisLabel, formatter: (v) => Math.round(v * 100) + "%" }, splitLine },
+      yAxis: { type: "category", data: shRows.map((r) => r.maker), axisLabel: { color: "#18232D" } },
+      series: [{ type: "bar", data: shRows.map((r) => ({ value: Number.isNaN(r.share) || r.share === null ? 0 : r.share,
+        itemStyle: { color: mkColor(r.maker), opacity: S.maker === null || S.maker === r.idx ? 1 : 0.35 } })),
+        label: { show: true, position: "right", formatter: (x) => (x.value * 100).toFixed(1) + "%", fontSize: 11 }, barMaxWidth: 16 }],
+    }, (e) => setState({ maker: shRows[e.dataIndex].idx }));
+    // 건물용도
+    const bt = evBy([KIND.NI], p.cur, ["btype"]) || new Map();
+    const btRows = DIMS.btype.map((n, i) => ({ n, i, v: bt.get(i) || 0 }));
+    chart("ovBtype", {
+      tooltip: { trigger: "axis", valueFormatter: tipN },
+      xAxis: { type: "category", data: btRows.map((r) => r.n), axisLabel: { ...axisLabel, interval: 0, rotate: 30 } },
+      yAxis: { type: "value", axisLabel, splitLine },
+      series: [{ type: "bar", data: btRows.map((r) => ({ value: r.v, itemStyle: { color: S.btype === r.i ? "#123C3A" : "#007D75" } })), barMaxWidth: 26 }],
+    }, (e) => setState({ btype: btRows[e.dataIndex].i }));
+
+    const rows = [
+      { m: "NI 시장 (대)", cur: ni, prev: niP, chg: growth(ni, niP), kind: "n" },
+      { m: "RM 시장 (대)", cur: rm, prev: rmP, chg: growth(rm, rmP), kind: "n" },
+      { m: "MOD 시장 (대)", cur: mod, prev: modP, chg: growth(mod, modP), kind: "n", chk: T_UNVERIFIED },
+      { m: `· MOD M kit (대${MK_NOTE ? ", 최초 관측월" : ""})`, cur: modM, prev: evSum([KIND.MOD_M], p.cmp), chg: growth(modM, evSum([KIND.MOD_M], p.cmp)), kind: "n" },
+      { m: "· MOD T kit (대)", cur: modT, prev: evSum([KIND.MOD_T], p.cmp), chg: growth(modT, evSum([KIND.MOD_T], p.cmp)), kind: "n", chk: T_UNVERIFIED },
+      { m: "분류 불가 (날짜·ID 무효, 대)", cur: unc, prev: evSum([KIND.UNCLASSIFIED], p.cmp), chg: null, kind: "n", nochg: true },
+      { m: `${DIMS.maker[fm]} NI M/S`, cur: fmSh, prev: fmShP, chg: ppDiff(fmSh, fmShP), kind: "pct" },
+      { m: "운행 대수 (기준일 스냅샷)", cur: run, prev: null, chg: null, kind: "n", snap: true },
+    ];
+    const cols = [
+      { key: "m", label: "지표" },
+      { key: "cur", label: "당기", fmt: (v, r) => (r.chk ? CHECK() : r.kind === "pct" ? fmtPct(v) : fmtN(v)) },
+      { key: "prev", label: p.cmpLabel, fmt: (v, r) => (r.chk ? CHECK() : r.snap ? '<span class="na" title="스냅샷 1개">스냅샷 1개</span>' : r.kind === "pct" ? fmtPct(v) : fmtN(v)) },
+      { key: "chg", label: "증감", fmt: (v, r) => (r.snap || r.nochg || r.chk ? NA : r.kind === "pct" ? fmtPp(v) : fmtYoY(v)) },
+    ];
+    document.getElementById("ovTable").innerHTML = tableHtml("tOverview", cols, rows);
+    CSV = { name: "overview_summary", title: "Market Overview 요약 지표", rows,
+      cols: [{ label: "지표", key: "m" },
+        { label: "당기", csv: (r) => (r.chk ? "확인 필요" : r.kind === "pct" ? csvPct(r.cur) : csvNum(r.cur)) },
+        { label: p.cmpLabel, csv: (r) => (r.chk ? "확인 필요" : r.kind === "pct" ? csvPct(r.prev) : csvNum(r.prev)) },
+        { label: "증감(% 또는 %p)", csv: (r) => (r.snap || r.nochg || r.chk ? "" : csvPct(r.chg)) }] };
+  }
+
+  // ---------- 페이지: NI ----------
+  const SPEC_TABS = [["speed", "정격속도"], ["floors", "운행층수"], ["load", "적재하중"], ["etype", "종류"]];
+  const DRILL_TABS = [["region", "지역"], ["btype", "건물용도"], ["etype", "종류"], ["speed", "정격속도"], ["floors", "운행층수"], ["load", "적재하중"], ["maker", "제조사"]];
+  const EXTRA_CSV = {};
+  function makerTableCols(p) {
+    return [
+      { key: "maker", label: "제조사", fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` },
+      { key: "cur", label: "당기(대)", fmt: fmtN },
+      { key: "prev", label: `${p.cmpLabel}(대)`, fmt: fmtN },
+      { key: "yoy", label: "증감률", fmt: fmtYoY },
+      { key: "share", label: "M/S", fmt: (v) => fmtPct(v) },
+      { key: "dpp", label: "M/S 증감", fmt: fmtPp },
+    ];
+  }
+  function makerCsv(name, title, mr, p) {
+    CSV = { name, title, rows: mr.rows.concat([{ maker: "전체 시장", cur: mr.curT, prev: mr.prvT, yoy: growth(mr.curT, mr.prvT), share: mr.curT === null ? null : mr.curT ? 1 : NaN, dpp: null }]),
+      cols: [{ label: "제조사", key: "maker" }, { label: "당기(대)", csv: (r) => csvNum(r.cur) }, { label: `${p.cmpLabel}(대)`, csv: (r) => csvNum(r.prev) },
+        { label: "증감률(%)", csv: (r) => csvPct(r.yoy) }, { label: "M/S(%)", csv: (r) => csvPct(r.share) }, { label: "M/S 증감(%p)", csv: (r) => csvPct(r.dpp) }] };
+  }
+  function pageNi(el) {
+    const p = period();
+    const mr = makerRows([KIND.NI], p);
+    const fm = focusMaker();
+    const fr = mr.rows[fm];
+    const years = [...new Set(MONTHS.map((m) => +m.slice(0, 4)))];
+    const lastY = +lastYm.slice(0, 4), lastM = +lastYm.slice(5);
+    const ys = local.niYear; // "Y" 연간 · "YTD" 1~기준월 동기간
+    const upTo = ys === "YTD" ? S.month : 12;
+    const yIdx = years.map((y) => Array.from({ length: upTo }, (_, i) => ymIndex[ymKey(y, i + 1)]).filter((v) => v !== undefined && covered(KIND.NI, v)));
+    const yPartial = years.map((y, j) => yIdx[j].length < upTo);
+    const yLab = years.map((y, j) => `${y}${yPartial[j] ? `*` : ""}`);
+    const V = local.niV || {};
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi(`NI 시장 · ${p.label}`, fmtN(mr.curT), "대", `${p.cmpLabel} ${fmtNU(mr.prvT, "대")}`)}
+        ${kpi(`증감률 (${p.cmpLabel})`, fmtYoY(growth(mr.curT, mr.prvT)), "", "같은 기간끼리 비교")}
+        ${kpi(`${fr.maker} NI`, fmtN(fr.cur), "대", `${p.cmpLabel} ${fmtYoY(fr.yoy)}`)}
+        ${kpi(`${fr.maker} M/S`, fmtPct(fr.share), "", `${fmtPp(fr.dpp)} · 분모: 전체 NI ${fmtNU(mr.curT, "대")}`)}
+      </div>
+      <div class="card span-12"><div class="card-head"><div><h2>연도별 NI 설치 (제조사 누적) ${demoTag}</h2>
+        <div class="desc">${years[0]}~${lastY} · ${ys === "YTD" ? `각 연도 1~${S.month}월 동기간` : "연간"} · 선 = ${esc(DIMS.maker[fm])} M/S(오른쪽 축) · *는 자료가 ${lastY}년 ${lastM}월까지라 일부 월만 있는 해 · 막대를 누르면 그 연도·제조사를 선택${API_ON ? ` · ${API_RANGE}은 설치 API 수집분이라 전년 동기간(스냅샷)과 원천이 다름` : ""}</div></div>
+        <div class="tools"><div class="seg">${[["Y", "연간"], ["YTD", `1~${S.month}월 동기간`]].map(([k, l]) => `<button data-niyear="${k}" class="${ys === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart tall" id="niYearly"></div></div>
+      <div class="card span-12"><h2>${S.year}년 월별 NI 설치 (제조사 누적) ${demoTag}</h2>
+        <div class="desc">막대는 제조사별 누적, 선은 전년 같은 달 전체 · 범례를 눌러 제조사를 끄고 켤 수 있고, 막대를 누르면 제조사를 선택합니다${API_ON ? ` · <b>${API_NOTE}</b>` : ""}</div>
+        <div class="chart tall" id="niMonthly"></div></div>
+      <div class="card span-7"><h2>제조사별 실적과 점유율 ${demoTag}</h2><div class="desc">${p.label} vs ${p.cmpLabel} · 행을 누르면 제조사 선택 · 열 제목을 누르면 정렬</div>
+        <div id="niTable"></div></div>
+      <div class="card span-5"><h2>제조사 M/S 추이 ${demoTag}</h2><div class="desc">${ys === "YTD" ? `각 연도 1~${S.month}월` : "연간"} · 분모 = 같은 조건 전체 NI · 선을 누르면 제조사 선택</div>
+        <div class="chart tall" id="niShareTrend"></div></div>
+      <div class="card span-6"><div class="card-head"><div><h2>사양별 NI ${demoTag}</h2><div class="desc">${p.label} · 옅은 막대 ${p.cmpLabel} · 누르면 필터</div></div>
+        <div class="tools"><div class="seg" id="specSeg">${SPEC_TABS.map(([k, l]) => `<button data-spec="${k}" class="${local.niSpec === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart" id="niSpec"></div></div>
+      <div class="card span-6"><h2>지역별 NI ${demoTag}</h2><div class="desc">${p.label} · 옅은 막대 ${p.cmpLabel} · 지도는 V0.6</div><div class="chart" id="niRegion"></div></div>
+      <div class="card span-12"><h2>건물용도별 NI ${demoTag}</h2><div class="desc">${p.label} 상위 20개 용도 · 옅은 막대 ${p.cmpLabel} · 누르면 필터 · 전체 용도는 아래 선택 상세 표</div><div class="chart" id="niBtype"></div></div>
+      <div class="card span-12"><div class="card-head"><div><h2>선택 상세 (Drill-down) ${demoTag}</h2><div class="desc" id="niCrumb"></div></div>
+        <div class="tools"><div class="seg">${DRILL_TABS.map(([k, l]) => `<button data-nidrill="${k}" class="${local.niDrill === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <button class="btn" data-dl="niDrill">이 표 CSV</button></div></div>
+        <div id="niDrill"></div></div>
+      ${META.ni_validation ? `<div class="card span-12"><h2>NI 신규 설치 검증 · 설치 스냅샷 ↔ 설치검사 원본</h2>
+        <div class="desc">필터와 무관한 전국·프로젝트 범위 전체 값 · 검사 원본 ${esc(META.ni_validation.period.join("~"))}</div><div id="niVal"></div>
+        <div class="note" id="niValNote"></div></div>` : ""}`;
+
+    document.getElementById("niTable").innerHTML = tableHtml("tNi", makerTableCols(p), mr.rows,
+      { total: { maker: "전체 시장", cur: mr.curT, prev: mr.prvT, yoy: growth(mr.curT, mr.prvT), share: mr.curT === null ? null : mr.curT ? 1 : NaN, dpp: null } });
+    makerCsv("ni_by_maker", "NI 제조사별 실적과 점유율", mr, p);
+
+    // 연도별 (제조사 누적 + 선택 제조사 M/S)
+    const yMk = yIdx.map((ix) => (ix.length ? agg(EV, { flt: evFlt(), ym: ix, kind: [KIND.NI], group: ["maker"] }) : null));
+    const yTot = yMk.map((g) => (g ? [...g.values()].reduce((a, b) => a + b, 0) : null));
+    const yShare = (mk) => yMk.map((g, j) => (g && yTot[j] ? (g.get(mk) || 0) / yTot[j] : null));
+    const fmS = yShare(fm);
+    chart("niYearly", {
+      tooltip: { trigger: "axis", formatter: (arr) => {
+        const j = arr[0].dataIndex; const t = yTot[j], pv = j > 0 ? yTot[j - 1] : null;
+        const comparable = j > 0 && !yPartial[j] && !yPartial[j - 1];
+        let s = `<b>${years[j]}년 ${ys === "YTD" ? `1~${S.month}월` : "연간"}${yPartial[j] ? ` (자료 ${yIdx[j].length}개월)` : ""}</b> · 전체 ${tipN(t)}`;
+        s += ` · 전년 대비 ${!comparable ? "비교 불가(기간 다름)" : !pv ? "계산 불가" : ((t / pv - 1) * 100).toFixed(1) + "%"}<br>`;
+        arr.filter((a) => a.seriesType === "bar" && a.value).forEach((a) => { s += `${a.marker}${a.seriesName} ${tipN(a.value)} · ${t ? ((a.value / t) * 100).toFixed(1) + "%" : "—"}<br>`; });
+        return s; } },
+      legend: { top: 0, type: "scroll" },
+      grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: yLab, axisLabel },
+      yAxis: [{ type: "value", axisLabel, splitLine }, { type: "value", axisLabel: { ...axisLabel, formatter: (v) => Math.round(v * 100) + "%" }, splitLine: { show: false }, min: 0 }],
+      series: DIMS.maker.map((name, mk) => ({ name, type: "bar", stack: "ni", barMaxWidth: 46,
+        itemStyle: { color: mkColor(name), opacity: S.maker === null || S.maker === mk ? 1 : 0.35 },
+        data: yMk.map((g, j) => (g ? { value: g.get(mk) || 0, itemStyle: years[j] === S.year ? { borderColor: "#123C3A", borderWidth: 1.5 } : undefined } : null)) }))
+        .concat([{ name: `${DIMS.maker[fm]} M/S`, type: "line", yAxisIndex: 1, symbolSize: 6, itemStyle: { color: "#18232D" }, lineStyle: { width: 2 },
+          label: { show: true, position: "top", fontSize: 10.5, formatter: (x) => (x.value === null ? "" : (x.value * 100).toFixed(1) + "%") },
+          data: fmS }]),
+    }, (e) => { if (e.seriesType === "bar") setState({ year: years[e.dataIndex], maker: e.seriesIndex, month: years[e.dataIndex] === lastY ? Math.min(S.month, lastM) : S.month }); });
+
+    // 제조사 M/S 추이
+    const trendMk = DIMS.maker.map((_, i) => i).filter((i) => DIMS.maker[i] !== "미상");
+    chart("niShareTrend", {
+      tooltip: { trigger: "axis", order: "valueDesc", valueFormatter: (v) => (v === null || v === undefined ? "데이터 없음" : (v * 100).toFixed(1) + "%") },
+      legend: { top: 0, type: "scroll" },
+      grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: yLab, axisLabel },
+      yAxis: { type: "value", axisLabel: { ...axisLabel, formatter: (v) => Math.round(v * 100) + "%" }, splitLine },
+      series: trendMk.map((mk) => ({ name: DIMS.maker[mk], type: "line", symbolSize: 5, itemStyle: { color: mkColor(DIMS.maker[mk]) },
+        lineStyle: { width: S.maker === mk || (S.maker === null && mk === fm) ? 3.2 : 1.5, opacity: S.maker === null || S.maker === mk ? 1 : 0.4 }, data: yShare(mk) })),
+    }, (e) => setState({ maker: trendMk[e.seriesIndex] }));
+
+    // 월별
+    const months = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]);
+    const avail = months.filter((v) => v !== undefined);
+    const byMk = agg(EV, { flt: evFlt(), ym: avail, kind: [KIND.NI], group: ["ym", "maker"] });
+    const prevMonths = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year - 1, i + 1)]);
+    const prevTot = agg(EV, { flt: evFlt(), ym: prevMonths.filter((v) => v !== undefined), kind: [KIND.NI], group: ["ym"] });
+    const curTot = agg(EV, { flt: evFlt(), ym: avail, kind: [KIND.NI], group: ["ym"] });
+    chart("niMonthly", {
+      tooltip: { trigger: "axis", formatter: (arr) => {
+        const m = arr[0].dataIndex; const tot = months[m] === undefined ? null : curTot.get(months[m]) || 0;
+        const pv = prevMonths[m] === undefined ? null : prevTot.get(prevMonths[m]) || 0;
+        let s = `<b>${S.year}년 ${m + 1}월</b> · 전체 ${tipN(tot)} (전년 동월 ${tot === null || pv === null ? "비교 불가" : pv === 0 ? "계산 불가" : ((tot / pv - 1) * 100).toFixed(1) + "%"})<br>`;
+        if (API_ON && months[m] !== undefined && months[m] >= API_FROM) s += "※ 설치정보 API 수집분 · 전년 동월은 설치 스냅샷(원천 다름)<br>";
+        arr.filter((a) => a.seriesType === "bar" && a.value !== null && a.value !== undefined && a.value !== "-").forEach((a) => {
+          s += `${a.marker}${a.seriesName} ${tipN(a.value)} · ${tot ? ((a.value / tot) * 100).toFixed(1) + "%" : "—"}<br>`; });
+        return s; } },
+      legend: { top: 0, type: "scroll" },
+      grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: Array.from({ length: 12 }, (_, i) => i + 1 + "월"), axisLabel },
+      yAxis: { type: "value", axisLabel, splitLine },
+      series: DIMS.maker.map((name, mk) => ({ name, type: "bar", stack: "ni", barMaxWidth: 34,
+        itemStyle: { color: mkColor(name), opacity: S.maker === null || S.maker === mk ? 1 : 0.35 },
+        data: months.map((ym) => (ym === undefined ? null : byMk.get(`${ym}|${mk}`) || 0)) }))
+        .concat([{ name: `${S.year - 1}년 전체`, type: "line", symbolSize: 5, itemStyle: { color: "#18232D" }, lineStyle: { type: "dashed", width: 1.5 },
+          data: prevMonths.map((ym) => (ym === undefined ? null : prevTot.get(ym) || 0)) }]),
+    }, (e) => { if (e.seriesType === "bar") setState({ maker: e.seriesIndex, month: e.dataIndex + 1, mode: "M" }); });
+
+    // 사양·건물용도·지역: 당기 vs 비교 기간
+    const cmpBars = (id, dim, color, opts = {}) => {
+      const cur = evBy([KIND.NI], p.cur, [dim]) || new Map();
+      const prv = evBy([KIND.NI], p.cmp, [dim]);
+      let rows = DIMS[dim].map((n, i) => ({ n, i, v: cur.get(i) || 0, pv: prv ? prv.get(i) || 0 : null }));
+      if (opts.sort) rows = rows.sort((a, b) => b.v - a.v || (b.pv || 0) - (a.pv || 0));
+      if (opts.top) rows = rows.filter((r, j) => j < opts.top || S[dim] === r.i);
+      chart(id, {
+        tooltip: { trigger: "axis", formatter: (arr) => { const r = rows[arr[0].dataIndex];
+          return `<b>${esc(r.n)}</b><br>${p.label} ${tipN(r.v)}<br>${p.cmpLabel} ${tipN(r.pv)}<br>증감률 ${r.pv === null ? "비교 데이터 없음" : r.pv === 0 ? "계산 불가" : ((r.v / r.pv - 1) * 100).toFixed(1) + "%"}`; } },
+        grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
+        xAxis: { type: "category", data: rows.map((r) => r.n), axisLabel: { ...axisLabel, interval: 0, rotate: opts.rotate || 0 } },
+        yAxis: { type: "value", axisLabel, splitLine },
+        series: [{ name: p.cmpLabel, type: "bar", barMaxWidth: 14, itemStyle: { color: "#D5DCE2" }, data: rows.map((r) => r.pv) },
+          { name: p.label, type: "bar", barMaxWidth: 14, data: rows.map((r) => ({ value: r.v, itemStyle: { color: S[dim] === r.i ? "#123C3A" : color } })) }],
+      }, (e) => setState({ [dim]: rows[e.dataIndex].i }));
+    };
+    cmpBars("niSpec", local.niSpec, "#007D75", { rotate: 20 });
+    cmpBars("niBtype", "btype", "#007D75", { sort: true, top: 20, rotate: 30 });
+    cmpBars("niRegion", "region", "#4978AD", { sort: true, rotate: 45 });
+
+    // 선택 상세: Level 1 전체 → 2 제조사 → 3 건물용도 → 4 상세 분해 (현재 필터 그대로)
+    const all = evSum([KIND.NI], p.cur, {});
+    const crumbs = [`Level 1 · 전체 NI ${fmtNU(agg(EV, { flt: {}, ym: p.cur, kind: [KIND.NI] }), "대")}`];
+    const anyF = FILTER_DIMS.some(([k]) => k !== "age" && S[k] !== null);
+    if (anyF) crumbs.push(`필터 적용 ${fmtNU(all, "대")}`);
+    crumbs.push(S.maker === null ? `Level 2 · 제조사 <i>(막대·표를 눌러 선택)</i>` : `Level 2 · ${esc(DIMS.maker[S.maker])} ${fmtNU(evSum([KIND.NI], p.cur, { maker: S.maker }), "대")}`);
+    crumbs.push(S.btype === null ? `Level 3 · 건물용도 <i>(선택 전)</i>` : `Level 3 · ${esc(DIMS.btype[S.btype])}`);
+    crumbs.push(`Level 4 · ${DRILL_TABS.find((x) => x[0] === local.niDrill)[1]}별 분해`);
+    document.getElementById("niCrumb").innerHTML = `${p.label} · ${crumbs.join(" → ")}`;
+    const dd = local.niDrill;
+    const dCur = evBy([KIND.NI], p.cur, [dd]) || new Map();
+    const dPrv = evBy([KIND.NI], p.cmp, [dd]);
+    const dFm = evBy([KIND.NI], p.cur, [dd], { maker: fm }) || new Map();
+    const dFmP = evBy([KIND.NI], p.cmp, [dd], { maker: fm });
+    const tot = [...dCur.values()].reduce((a, b) => a + b, 0);
+    const dRows = DIMS[dd].map((n, i) => {
+      const c = dCur.get(i) || 0, v = dPrv ? dPrv.get(i) || 0 : null, f = dFm.get(i) || 0, fp = dFmP ? dFmP.get(i) || 0 : null;
+      const sh = share(f, c), shp = v === null ? null : share(fp, v);
+      return { n, cur: c, prev: v, yoy: growth(c, v), mix: share(c, tot), fm: f, fmShare: sh, fmDpp: ppDiff(sh, shp), _focus: S[dd] === i, _click: { [dd]: S[dd] === i ? null : i } };
+    }).filter((r) => r.cur || r.prev);
+    const dCols = [
+      { key: "n", label: DRILL_TABS.find((x) => x[0] === dd)[1], left: true },
+      { key: "cur", label: "당기(대)", fmt: fmtN }, { key: "prev", label: `${p.cmpLabel}(대)`, fmt: fmtN }, { key: "yoy", label: "증감률", fmt: fmtYoY },
+      { key: "mix", label: "구성비", fmt: (v) => fmtPct(v) },
+      { key: "fm", label: `${DIMS.maker[fm]}(대)`, fmt: fmtN }, { key: "fmShare", label: `${DIMS.maker[fm]} M/S`, fmt: (v) => fmtPct(v) }, { key: "fmDpp", label: "M/S 증감", fmt: fmtPp },
+    ];
+    document.getElementById("niDrill").innerHTML = tableHtml("tNiDrill", dCols, dRows,
+      { total: { n: "합계", cur: tot, prev: dPrv ? [...dPrv.values()].reduce((a, b) => a + b, 0) : null, yoy: null, mix: tot ? 1 : NaN,
+        fm: [...dFm.values()].reduce((a, b) => a + b, 0), fmShare: null, fmDpp: null } });
+    EXTRA_CSV.niDrill = { name: `ni_detail_${dd}`, title: `NI 선택 상세 · ${DRILL_TABS.find((x) => x[0] === dd)[1]}별 (선택 제조사: ${DIMS.maker[fm]})`, rows: dRows,
+      cols: dCols.map((c) => ({ label: c.label.replace("당기", p.label), csv: (r) => (["yoy", "mix", "fmShare", "fmDpp"].includes(c.key) ? csvPct(r[c.key]) : csvNum(r[c.key])) }))
+        .map((c, j) => (j === 0 ? { label: dCols[0].label, key: "n" } : c)) };
+
+    // 검증표
+    const NV = META.ni_validation;
+    if (NV) {
+      const sy = {}; NV.snapshot_by_year.forEach((r) => (sy[r.year] = sy[r.year] || {}, sy[r.year][r.origin] = r));
+      const su = {}; NV.setup_by_year.forEach((r) => (su[r.year] = su[r.year] || {}, su[r.year][r.subtype] = r));
+      const vRows = Object.keys(sy).sort().map((y) => {
+        const n = sy[y].NI || {}, s = (su[y] || {})["신규설치"];
+        return { y: +y === lastY ? `${y} (1~${lastM}월)` : y, ni: n.units, eq: n.pass_on_install_date, eqr: share(n.pass_on_install_date, n.units), none: n.no_setup_row,
+          rm: (sy[y].RM || {}).units, sc: s ? s.codes : null, sni: s ? s.NI : null, srm: s ? s.RM : null, sex: s ? s.excluded : null, sun: s ? s.unlinked : null };
+      });
+      const A = NV.origin_agreement || {};
+      const agNi = share(A["신규설치|NI"] || 0, (A["신규설치|NI"] || 0) + (A["신규설치|RM"] || 0));
+      const agRm = share(A["교체설치|RM"] || 0, (A["교체설치|RM"] || 0) + (A["교체설치|NI"] || 0));
+      const subNA = '<span class="na" title="설치수시구분 열이 없는 파일 기간">—</span>';
+      document.getElementById("niVal").innerHTML = tableHtml("tNiVal", [
+        { key: "y", label: "설치 연도", left: true }, { key: "ni", label: "스냅샷 NI(대)", fmt: fmtN },
+        { key: "eq", label: "설치일자 = 설치검사 합격일", fmt: fmtN }, { key: "eqr", label: "일치율", fmt: (v) => fmtPct(v, 2) }, { key: "none", label: "설치검사 없음", fmt: fmtN },
+        { key: "rm", label: "참고: 스냅샷 RM(대)", fmt: fmtN },
+        { key: "sc", label: "검사 '신규설치' 합격 코드", fmt: (v) => (v === null ? subNA : fmtN(v)) }, { key: "sni", label: "→ NI", fmt: (v) => (v === null ? subNA : fmtN(v)) },
+        { key: "srm", label: "→ RM", fmt: (v) => (v === null ? subNA : fmtN(v)) }, { key: "sex", label: "→ 제외 제품", fmt: (v) => (v === null ? subNA : fmtN(v)) },
+        { key: "sun", label: "→ 스냅샷에 없음", fmt: (v) => (v === null ? subNA : fmtN(v)) }], vRows);
+      document.getElementById("niValNote").innerHTML = `설치일자 = 설치검사(합격·보완후합격 등) 합격일인 NI 비율로 NI 월 귀속을 검증합니다. 설치수시구분은 ${esc(NV.subtype_from || "—")} 이후 파일에만 있어 그 전 연도는 "—"입니다.
+        합격일이 설치일자와 같은 코드 기준 판정 일치: 신규설치 → NI ${fmtPct(agNi, 2)}, 교체설치 → RM ${fmtPct(agRm, 2)}.
+        스냅샷 NI는 같은 달 M kit와 겹친 승강기를 포함한 값이라 월별 실적(같은 승강기·같은 달은 M kit 귀속)보다 그만큼 클 수 있습니다.
+        "스냅샷에 없음"은 지금 설치 현황에 없는 코드(철거·삭제 또는 코드 변경)로, 스냅샷 기준 과거 NI가 덜 잡히는 정도의 상한입니다. 제외 제품 = 에스컬레이터·무빙워크.`;
+    }
+  }
+
+  // ---------- 페이지: RM·MOD ----------
+  function pageMod(el) {
+    const p = period();
+    const rm = evSum([KIND.RM], p.cur), rmP = evSum([KIND.RM], p.cmp);
+    const mk = evSum([KIND.MOD_M], p.cur), mkP = evSum([KIND.MOD_M], p.cmp);
+    const tk = evSum([KIND.MOD_T], p.cur), tkP = evSum([KIND.MOD_T], p.cmp);
+    const potMap = potAgeMap();
+    const potV = POT_BANDS.map((k) => potMap.get(k) || 0);
+    const pot = potV.reduce((a, b) => a + b, 0);
+    const over = potMap.get(OVER_BAND) || 0;
+    const chartV = potV.concat([over]);
+    const seg = local.modSeg;
+    // 이력 범위 표: 기준일 운행중 NI, 만 경과연수 구간별 확인된 MOD / 이력 없음 확인 / 이력 미확인
+    const cvMap = agg(BASE, { flt: potFlt(), group: [POT_AGE, "mod_hist"] });
+    const cvRm = HAS_CYCLE && local.potOrigin !== "NI" ? agg(BASE, { flt: potFlt({ origin: ORIGIN_RM }), group: [POT_AGE] }) : new Map();
+    const MH_M = Math.max(DIMS.mod_hist.indexOf("M kit 이력"), DIMS.mod_hist.indexOf("수시검사 이력 관측")), MH_T = DIMS.mod_hist.indexOf("T kit 이력");
+    const cvRows = CHART_BANDS.map((k, i) => {
+      const g = (h) => (h >= 0 ? cvMap.get(`${k}|${h}`) || 0 : 0);
+      const conf = g(MH_M) + g(MH_T), abs = g(NO_MOD), un = g(UNVER);
+      return { age: CHART_LABELS[i], target: conf + abs + un, rm: cvRm.get(k) || 0, conf, abs, un, pot: i < 3 ? (POT_UNVERIFIED && abs === 0 ? null : abs) : null, gray: i === 3 };
+    });
+    // 기준일 분류표 (mclass): 대상 / 그중 RM / M kit / 잠재 추정 / 확인 필요 / T kit 추정 / 24년+ 수시 관측
+    const mcMap = MC ? agg(BASE, { flt: potFlt(), group: [POT_AGE, "mclass"] }) : null;
+    const mcRows = MC ? CHART_BANDS.map((k, i) => {
+      const g = (c) => mcMap.get(`${k}|${c}`) || 0;
+      const r = { age: CHART_LABELS[i], gray: i === 3, m: g(MC.M), pot: g(MC.POT), chk: g(MC.CHK), k: g(MC.K), o24: g(MC.OBS24), rm: cvRm.get(k) || 0 };
+      r.target = r.m + r.pot + r.chk + r.k + r.o24; return r;
+    }) : [];
+    const mcTotal = { age: "합계" };
+    ["target", "rm", "m", "pot", "chk", "k", "o24"].forEach((f) => (mcTotal[f] = mcRows.reduce((a, r) => a + r[f], 0)));
+    const cvTotal = { age: "합계", target: cvRows.reduce((a, r) => a + r.target, 0), rm: cvRows.reduce((a, r) => a + r.rm, 0), conf: cvRows.reduce((a, r) => a + r.conf, 0),
+      abs: cvRows.reduce((a, r) => a + r.abs, 0), un: cvRows.reduce((a, r) => a + r.un, 0) };
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi(`RM · ${MODE_LABEL[S.mode]}`, fmtN(rm), "대", `${p.cmpLabel} ${fmtYoY(growth(rm, rmP))} · 최초설치일≠설치일`)}
+        ${kpi(`MOD M kit · ${MODE_LABEL[S.mode]}`, fmtN(mk), "대", `${p.cmpLabel} ${fmtYoY(growth(mk, mkP))}${MK_NOTE ? " · 상반기 자료의 최초 관측월" : ""}`)}
+        ${K_MODE ? kpi("T kit 추정 (기준일)", fmtN(over), "대", `만 24년 이상 · 공개 이력 미관측 · 잠재 제외 · 24년+ 수시 관측 ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "대")} 별도`)
+          : T_UNVERIFIED ? kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, CHECK(AV.MOD_T.basis), "", "정밀검사 누적 4차 통과 근거 확보 전") : kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, fmtN(tk), "대", `${p.cmpLabel} ${fmtYoY(growth(tk, tkP))}`)}
+        ${POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~23년차)" : "잠재 RM·MOD (15~23년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 24년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
+      </div>
+      <div class="card span-7"><h2>월별 RM·MOD 실적 ${demoTag}</h2><div class="desc">${S.year}년 · 왼쪽 막대 RM, 오른쪽 막대 ${K_MODE ? `M kit${MK_NOTE} (T kit 추정은 기준일 물량)` : T_UNVERIFIED ? `M kit${MK_NOTE} · T kit 확인 필요` : "MOD(M kit + T kit 누적)"}${API_ON ? ` · RM ${API_NOTE}` : ""}${IAPI_ON ? ` · ${IAPI_NOTE}` : ""}</div>
+        <div class="chart" id="modMonthly"></div></div>
+      <div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag}</h2></div>
+        ${HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div>
+        <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(24년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
+        ${POT_UNVERIFIED ? `<div class="chart" id="modAge" style="display:none"></div><div id="modCov"></div>
+          <div class="note">대상 = 기준일 운행중·유효 ID · ${POT_SCOPE}. RM의 MOD 이력은 교체 후 수시검사. 검사 이력 ${esc((META.coverage && META.coverage.inspection || []).join("~"))}만 반영. 이력 미확인은 잠재 합계와 회색 막대에 넣지 않습니다.</div>` : `<div class="chart" id="modAge"></div>`}</div>
+      <div class="card span-7"><div class="card-head"><div><h2>제조사별 ${seg === "RM" ? "RM" : MOD_NAME} 실적과 점유율 ${demoTag}</h2>
+        <div class="desc">${p.label} · ${seg === "RM" ? "RM 전체" : K_MODE ? `M kit${MK_NOTE} 기준 (T kit은 기준일 추정 물량이라 기간 실적에 없음)` : T_UNVERIFIED ? `M kit${MK_NOTE} 기준 (통합 MOD 점유율은 T kit 확인 전까지 확인 필요)` : "MOD = M kit + T kit"} 기준 · 제조사는 설치 제조사</div></div>
+        <div class="tools"><div class="seg">${["RM", "MOD"].map((k) => `<button data-modseg="${k}" class="${seg === k ? "on" : ""}">${k === "MOD" ? MOD_NAME : k}</button>`).join("")}</div></div></div>
+        <div id="modTable"></div></div>
+      <div class="card span-5"><h2>건물용도별 잠재 RM·MOD ${demoTag}</h2><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}</div>
+        ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~23년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>`}</div>
+      ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><h2>기준일 분류표 · M kit / 잠재 추정 / 확인 필요 / T kit 추정</h2>
+        <div class="desc">기준일 운행중 · ${POT_SCOPE} · 같은 승강기는 한 분류에만 집계 · 위 NI+RM / NI / RM 선택과 필터를 따릅니다</div><div id="modCls"></div>
+        <div class="note">관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).</div></div>` : ""}`;
+
+    const months = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]);
+    const avail = months.filter((v) => v !== undefined);
+    const byKind = agg(EV, { flt: evFlt(), ym: avail, kind: [KIND.RM, KIND.MOD_M, KIND.MOD_T], group: ["ym", "kind"] });
+    const ser = [["RM", KIND.RM, "#4978AD", "rm"], [`MOD M kit${MK_NOTE}`, KIND.MOD_M, "#123C3A", "mod"]].concat(T_UNVERIFIED ? [] : [["MOD T kit", KIND.MOD_T, "#4FA7A0", "mod"]]);
+    chart("modMonthly", {
+      tooltip: { trigger: "axis", valueFormatter: tipN }, legend: { top: 0 },
+      xAxis: { type: "category", data: Array.from({ length: 12 }, (_, i) => i + 1 + "월"), axisLabel },
+      yAxis: { type: "value", axisLabel, splitLine },
+      series: ser.map(([n, k, c, st]) => ({ name: n, type: "bar", stack: st, barMaxWidth: 18, itemStyle: { color: c },
+        data: months.map((ym) => (ym === undefined || !covered(k, ym) ? null : byKind.get(`${ym}|${k}`) || 0)) })),
+    });
+    if (POT_UNVERIFIED) {
+      const cell = (v) => (v === null ? CHECK() : fmtN(v));
+      document.getElementById("modCov").innerHTML = tableHtml("tCov", [
+        { key: "age", label: "만 경과연수", left: true, fmt: (v, r) => `<span class="swatch" style="background:${r.gray ? "#C3CAD1" : CHART_COLORS[CHART_LABELS.indexOf(v)] || "transparent"}"></span>${esc(v)}` },
+        { key: "target", label: "대상", fmt: fmtN }].concat(HAS_CYCLE ? [{ key: "rm", label: "그중 RM", fmt: fmtN }] : []).concat([{ key: "conf", label: HAS_CYCLE ? "수시검사 관측" : "확인된 MOD", fmt: fmtN },
+        { key: "abs", label: "이력 없음 확인", fmt: fmtN }, { key: "un", label: "이력 미확인", fmt: fmtN },
+      ]), cvRows, { total: cvTotal });
+    } else {
+    if (MC && document.getElementById("modCls")) document.getElementById("modCls").innerHTML = tableHtml("tCls", [
+      { key: "age", label: "만 경과연수", left: true, fmt: (v, r) => `<span class="swatch" style="background:${r.gray ? "#C3CAD1" : CHART_COLORS[CHART_LABELS.indexOf(v)] || "transparent"}"></span>${esc(v)}` },
+      { key: "target", label: "대상", fmt: fmtN }, { key: "rm", label: "그중 RM", fmt: fmtN }, { key: "m", label: "M kit", fmt: fmtN },
+      { key: "pot", label: "잠재 추정", fmt: fmtN }, { key: "chk", label: "확인 필요", fmt: fmtN }, { key: "k", label: "T kit 추정", fmt: fmtN },
+      { key: "o24", label: "24년+ 수시 관측", fmt: fmtN }], mcRows, { total: mcTotal });
+    chart("modAge", {
+      tooltip: { trigger: "axis", formatter: (a) => {
+        const i = a[0].dataIndex, v = chartV[i];
+        const head = i === 3 ? (K_MODE ? `${K_LABEL} ${tipN(v)} · 잠재 제외` : `4차 정밀검사 미통과 ${tipN(v)} · 법정 조치 기한(24년) 경과, 잠재 제외`)
+          : `잠재 ${tipN(v)} · 잠재 대상의 ${pot ? ((v / pot) * 100).toFixed(1) + "%" : "계산 불가"}`;
+        return `<b>${CHART_LABELS[i]}</b><br>${head}`; } },
+      xAxis: { type: "category", data: CHART_LABELS, axisLabel: { ...axisLabel, interval: 0, fontSize: 12 } },
+      yAxis: { type: "value", axisLabel, splitLine },
+      series: [{ name: "MOD 이력 없음", type: "bar", stack: "age", barCategoryGap: "25%", itemStyle: { color: "#FF8A4C" }, data: chartV.map((v, i) => ({ value: v,
+        itemStyle: { color: CHART_COLORS[i], borderColor: S.age === CHART_BANDS[i] ? "#123C3A" : undefined, borderWidth: S.age === CHART_BANDS[i] ? 2 : 0 } })),
+        label: { show: true, position: "top", fontSize: 11, formatter: (x) => x.value.toLocaleString("ko-KR") } }],
+    }, (e) => setState({ age: CHART_BANDS[e.dataIndex] }));
+    }
+    const kinds = seg === "RM" ? [KIND.RM] : MOD_KINDS;
+    const mr = makerRows(kinds, p);
+    document.getElementById("modTable").innerHTML = tableHtml("tMod", makerTableCols(p), mr.rows,
+      { total: { maker: `전체 ${seg === "RM" ? "RM" : MOD_NAME}`, cur: mr.curT, prev: mr.prvT, yoy: growth(mr.curT, mr.prvT), share: mr.curT === null ? null : mr.curT ? 1 : NaN, dpp: null } });
+    makerCsv(seg === "RM" ? "rm_by_maker" : "mod_by_maker", `${seg === "RM" ? "RM" : K_MODE ? "M kit(최초 관측월)" : T_UNVERIFIED ? "M kit(관측, T kit 확인 필요)" : "MOD(M kit+T kit)"} 제조사별 실적과 점유율`, mr, p);
+    if (POT_UNVERIFIED) return;
+    const bt = potAgeMap(null, ["btype", POT_AGE]);
+    const btv = DIMS.btype.map((n, i) => ({ n, i, v: CHART_BANDS.map((k) => bt.get(`${i}|${k}`) || 0) }))
+      .sort((a, b) => a.v.slice(0, 3).reduce((x, y) => x + y, 0) - b.v.slice(0, 3).reduce((x, y) => x + y, 0));
+    chart("modBtype", {
+      tooltip: { trigger: "axis", formatter: (arr) => { const r = btv[arr[0].dataIndex]; const t = r.v.slice(0, 3).reduce((x, y) => x + y, 0);
+        return `<b>${r.n}</b> · 잠재 합계 ${tipN(t)} (24년 이상 제외)<br>` + arr.map((a) => `${a.marker}${a.seriesName} ${tipN(a.value)}`).join("<br>"); } },
+      legend: { top: 0, itemGap: 8, textStyle: { fontSize: 11 } },
+      grid: { left: 8, right: 20, top: 56, bottom: 8, containLabel: true },
+      xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: btv.map((r) => r.n), axisLabel: { color: "#18232D" } },
+      series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? (K_MODE ? "T kit 추정 (잠재 제외)" : "24년 이상 4차 미통과 (잠재 제외)") : l, type: "bar", stack: "pot", barMaxWidth: 18, itemStyle: { color: CHART_COLORS[j] },
+        data: btv.map((r) => r.v[j]) })),
+    }, (e) => setState({ btype: btv[e.dataIndex].i }));
+  }
+
+  // ---------- 페이지: Service ----------
+  function pageService(el) {
+    const run = agg(BASE, { flt: baseFlt() });
+    const byMaint = agg(BASE, { flt: baseFlt(), group: ["maint"] });
+    const byMaker = agg(BASE, { flt: baseFlt(), group: ["maker"] });
+    const own = agg(BASE, { flt: baseFlt(), group: ["maker", "maint"] });
+    const unknown = byMaint.get(DIMS.maint.indexOf("미상")) || 0;
+    const fm = focusMaker();
+    const rows = DIMS.maint.map((name, i) => {
+      const mkIdx = DIMS.maker.indexOf(name);
+      const units = byMaint.get(i) || 0;
+      // "기타"·"미상"은 여러 업체를 묶은 표시용 그룹이라 자사 관리 비교에서 제외
+      const comparable = mkIdx >= 0 && name !== "미상" && name !== "기타";
+      const baseUnits = comparable ? byMaker.get(mkIdx) || 0 : null;
+      const ownUnits = comparable ? own.get(`${mkIdx}|${i}`) || 0 : null;
+      return { name, units, share: share(units, run), base: baseUnits, own: ownUnits, ownRate: baseUnits === null ? null : share(ownUnits, baseUnits),
+        _focus: DIMS.maker[fm] === name && S.maker !== null, _click: mkIdx >= 0 && name !== "미상" && name !== "기타" ? { maker: mkIdx } : null };
+    });
+    const known = rows.filter((r) => r.name !== "미상" && r.name !== "기타" && r.name !== "독립 유지보수사").sort((a, b) => b.units - a.units);
+    const top = known[0];
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi("관리 대상 (운행중)", fmtN(run), "대", "기준일 스냅샷 1회분")}
+        ${kpi(`${top ? top.name : "—"} 관리 점유율`, fmtPct(top ? top.share : null), "", `관리 ${fmtNU(top ? top.units : null, "대")} · 개별 업체 1위 (기타 묶음 제외)`)}
+        ${kpi("관리업체 미상", fmtN(unknown), "대", `비중 ${fmtPct(share(unknown, run))} · 점유율 분모에는 포함`)}
+        ${kpi("관리 대수 추이", NA, "", "후속 스냅샷 확보 후 계산 (변경·이탈 포함)", false)}
+      </div>
+      <div class="card span-6"><h2>업체별 유지관리 대수 ${demoTag}</h2><div class="desc">기준일 운행중 · 분모 = 전체 관리 대상(미상 포함)</div>
+        <div class="chart" id="svBar"></div></div>
+      <div class="card span-6"><h2>제조사 설치 기반 대비 자사 관리 ${demoTag}</h2><div class="desc">같은 제조사 설치 대수 중 해당 회사가 직접 관리하는 비율</div>
+        <div class="chart" id="svOwn"></div></div>
+      <div class="card span-12"><h2>업체별 관리 현황 ${demoTag}</h2><div class="desc">행을 누르면 해당 업체 선택 · 독립 유지보수사·미상은 제조사 설치 기반이 없어 비교하지 않음</div>
+        <div id="svTable"></div></div>`;
+    const sorted = rows.slice().sort((a, b) => a.units - b.units);
+    chart("svBar", {
+      tooltip: { trigger: "item", formatter: (x) => `${x.name}<br>${tipN(x.value)} · ${(sorted[x.dataIndex].share * 100).toFixed(1)}%` },
+      grid: { left: 8, right: 50, top: 8, bottom: 8, containLabel: true },
+      xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: sorted.map((r) => r.name), axisLabel: { color: "#18232D" } },
+      series: [{ type: "bar", barMaxWidth: 16, data: sorted.map((r) => ({ value: r.units, itemStyle: { color: mkColor(r.name), opacity: S.maker === null || DIMS.maker[fm] === r.name ? 1 : 0.35 } })),
+        label: { show: true, position: "right", fontSize: 11, formatter: (x) => (sorted[x.dataIndex].share * 100).toFixed(1) + "%" } }],
+    }, (e) => { const r = sorted[e.dataIndex]; if (r._click) setState(r._click); });
+    const ownRows = rows.filter((r) => r.base !== null);
+    chart("svOwn", {
+      tooltip: { trigger: "axis", formatter: (arr) => { const r = ownRows[arr[0].dataIndex]; return `<b>${r.name}</b><br>설치 기반 ${tipN(r.base)}<br>자사 관리 ${tipN(r.own)} · ${r.base ? ((r.own / r.base) * 100).toFixed(1) + "%" : "계산 불가"}`; } },
+      legend: { top: 0, data: ["설치 기반", "자사 관리"] },
+      xAxis: { type: "category", data: ownRows.map((r) => r.name), axisLabel: { ...axisLabel, interval: 0, rotate: 20 } },
+      yAxis: { type: "value", axisLabel, splitLine },
+      series: [{ name: "설치 기반", type: "bar", barMaxWidth: 22, itemStyle: { color: "#C9D3DB" }, data: ownRows.map((r) => r.base) },
+        { name: "자사 관리", type: "bar", barMaxWidth: 22, itemStyle: { color: "#007D75" }, data: ownRows.map((r) => r.own) }],
+    });
+    const cols = [
+      { key: "name", label: "관리업체", fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` },
+      { key: "units", label: "관리 대수", fmt: fmtN }, { key: "share", label: "점유율", fmt: (v) => fmtPct(v) },
+      { key: "base", label: "제조사 설치 기반", fmt: (v) => (v === null ? '<span class="na" title="해당 없음">해당 없음</span>' : fmtN(v)) },
+      { key: "own", label: "자사 관리 대수", fmt: (v) => (v === null ? '<span class="na">해당 없음</span>' : fmtN(v)) },
+      { key: "ownRate", label: "자사 관리율", fmt: (v) => (v === null ? '<span class="na">해당 없음</span>' : fmtPct(v)) },
+    ];
+    document.getElementById("svTable").innerHTML = tableHtml("tSv", cols, rows, { total: { name: "전체", units: run, share: run ? 1 : NaN, base: null, own: null, ownRate: null } });
+    CSV = { name: "service_snapshot", title: "Service 업체별 관리 현황 (기준일 스냅샷)", rows,
+      cols: [{ label: "관리업체", key: "name" }, { label: "관리 대수", csv: (r) => r.units }, { label: "점유율(%)", csv: (r) => csvPct(r.share) },
+        { label: "제조사 설치 기반", csv: (r) => csvNum(r.base) }, { label: "자사 관리 대수", csv: (r) => csvNum(r.own) }, { label: "자사 관리율(%)", csv: (r) => csvPct(r.ownRate) }] };
+  }
+
+  // ---------- 페이지: Competitor ----------
+  function pageCompetitor(el) {
+    const p = period();
+    const ni = makerRows([KIND.NI], p);
+    const rmR = makerRows([KIND.RM], p);
+    const mod = makerRows(MOD_KINDS, p);
+    const baseMk = agg(BASE, { flt: baseFlt(), group: ["maker"] });
+    const run = agg(BASE, { flt: baseFlt() });
+    const btMk = evBy([KIND.NI], p.cur, ["btype", "maker"]) || new Map();
+    const btTot = evBy([KIND.NI], p.cur, ["btype"]) || new Map();
+    const rows = DIMS.maker.map((name, i) => {
+      let bestBt = null, bestV = -1;
+      DIMS.btype.forEach((_, b) => { const v = btMk.get(`${b}|${i}`) || 0; if (v > bestV) { bestV = v; bestBt = b; } });
+      return { maker: name, idx: i, ni: ni.rows[i].cur, niShare: ni.rows[i].share, niDpp: ni.rows[i].dpp, niYoy: ni.rows[i].yoy,
+        rm: rmR.rows[i].cur, rmShare: rmR.rows[i].share, mod: mod.rows[i].cur, modShare: mod.rows[i].share, baseShare: share(baseMk.get(i) || 0, run),
+        main: bestV > 0 ? DIMS.btype[bestBt] : "—", _focus: S.maker === i, _click: { maker: i } };
+    }).sort((a, b) => (b.ni || 0) - (a.ni || 0));
+    rows.forEach((r, k) => (r.rank = k + 1));
+    el.innerHTML = `
+      <div class="card span-12"><h2>제조사 순위 ${demoTag}</h2><div class="desc">${p.label} · NI 실적 순 · 점유율 분모는 각 시장 전체 · 행을 누르면 제조사 선택 · "미상"은 제조사명 미확인 건</div>
+        <div id="cpTable"></div></div>
+      <div class="card span-7"><h2>건물용도 × 제조사 NI 점유율 ${demoTag}</h2><div class="desc">${p.label} · 각 행(건물용도)의 합계 = 100%</div>
+        <div class="chart tall" id="cpHeat"></div></div>
+      <div class="card span-5"><h2>분기별 NI 점유율 추이 ${demoTag}</h2><div class="desc">최근 8개 분기 · 주요 4개사 · *는 자료가 일부 월만 있는 분기</div>
+        <div class="chart tall" id="cpTrend"></div></div>`;
+    const cols = [
+      { key: "rank", label: "순위" },
+      { key: "maker", label: "제조사", left: true, fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` },
+      { key: "ni", label: "NI(대)", fmt: fmtN }, { key: "niShare", label: "NI M/S", fmt: (v) => fmtPct(v) },
+      { key: "niDpp", label: "M/S 증감", fmt: fmtPp }, { key: "niYoy", label: "NI 증감률", fmt: fmtYoY },
+      { key: "rm", label: "RM(대)", fmt: fmtN }, { key: "rmShare", label: "RM M/S", fmt: (v) => fmtPct(v) },
+      { key: "mod", label: `${MOD_NAME}(대)`, fmt: fmtN }, { key: "modShare", label: `${MOD_NAME} M/S`, fmt: (v) => fmtPct(v) },
+      { key: "baseShare", label: "운행 기반 M/S", fmt: (v) => fmtPct(v) }, { key: "main", label: "주력 건물용도", left: true },
+    ];
+    // 순위 열은 좌측 정렬 대신 숫자
+    document.getElementById("cpTable").innerHTML = tableHtml("tCp", cols, rows);
+    CSV = { name: "competitor_ranking", title: "제조사 순위", rows,
+      cols: [{ label: "순위", key: "rank" }, { label: "제조사", key: "maker" }, { label: "NI(대)", csv: (r) => csvNum(r.ni) },
+        { label: "NI M/S(%)", csv: (r) => csvPct(r.niShare) }, { label: "NI M/S 증감(%p)", csv: (r) => csvPct(r.niDpp) },
+        { label: "NI 증감률(%)", csv: (r) => csvPct(r.niYoy) }, { label: "RM(대)", csv: (r) => csvNum(r.rm) }, { label: "RM M/S(%)", csv: (r) => csvPct(r.rmShare) }, { label: `${MOD_NAME}(대)`, csv: (r) => csvNum(r.mod) },
+        { label: `${MOD_NAME} M/S(%)`, csv: (r) => csvPct(r.modShare) }, { label: "운행 기반 M/S(%)", csv: (r) => csvPct(r.baseShare) }, { label: "주력 건물용도", key: "main" }] };
+
+    const heat = [];
+    DIMS.btype.forEach((_, b) => DIMS.maker.forEach((_, m) => {
+      const t = btTot.get(b) || 0; const v = btMk.get(`${b}|${m}`) || 0;
+      heat.push([m, b, t ? +(v / t * 100).toFixed(1) : "-"]);
+    }));
+    chart("cpHeat", {
+      tooltip: { formatter: (x) => `${DIMS.btype[x.value[1]]} · ${DIMS.maker[x.value[0]]}<br>${x.value[2] === "-" ? "계산 불가 (해당 용도 NI 0대)" : x.value[2] + "%"}` },
+      grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
+      xAxis: { type: "category", data: DIMS.maker, axisLabel: { ...axisLabel, interval: 0 }, splitArea: { show: true } },
+      yAxis: { type: "category", data: DIMS.btype, axisLabel: { color: "#18232D" }, inverse: true },
+      visualMap: { min: 0, max: 50, calculable: false, orient: "horizontal", left: "center", bottom: 0, itemHeight: 140,
+        inRange: { color: ["#F4F6F8", "#9FD3CE", "#007D75", "#123C3A"] }, textStyle: { color: "#84909C", fontSize: 11 }, formatter: (v) => Math.round(v) + "%" },
+      series: [{ type: "heatmap", data: heat, label: { show: true, fontSize: 10.5, formatter: (x) => (x.value[2] === "-" ? "—" : x.value[2]) } }],
+    }, (e) => setState({ btype: e.value[1], maker: e.value[0] }));
+    // 분기 추이
+    const end = p.endIdx;
+    if (end === null) { document.getElementById("cpTrend").innerHTML = `<div class="empty">선택한 기간에 데이터가 없습니다</div>`; return; }
+    const endY = +MONTHS[end].slice(0, 4), endQ = Math.ceil(+MONTHS[end].slice(5) / 3);
+    const qs = [];
+    for (let k = 7; k >= 0; k--) {
+      let t = endY * 4 + (endQ - 1) - k; const y = Math.floor(t / 4), q = (t % 4) + 1;
+      const idx = [1, 2, 3].map((j) => ymIndex[ymKey(y, q * 3 - 3 + j)]).filter((v) => v !== undefined && v <= end);
+      qs.push({ label: `${String(y).slice(2)}.${q}Q${idx.length && idx.length < 3 ? "*" : ""}`, idx });
+    }
+    const top4 = [0, 1, 2, 3];
+    const qData = qs.map((q) => {
+      const g = q.idx.length ? agg(EV, { flt: evFlt(), ym: q.idx, kind: [KIND.NI], group: ["maker"] }) : null;
+      const t = g ? [...g.values()].reduce((a, b) => a + b, 0) : 0;
+      return top4.map((m) => (g && t ? +((g.get(m) || 0) / t * 100).toFixed(2) : null));
+    });
+    chart("cpTrend", {
+      tooltip: { trigger: "axis", valueFormatter: (v) => (v === null || v === undefined ? "데이터 없음" : v.toFixed(1) + "%") },
+      legend: { top: 0 },
+      xAxis: { type: "category", data: qs.map((q) => q.label), axisLabel },
+      yAxis: { type: "value", axisLabel: { ...axisLabel, formatter: "{value}%" }, splitLine },
+      series: top4.map((m, j) => ({ name: DIMS.maker[m], type: "line", symbolSize: 5, itemStyle: { color: mkColor(DIMS.maker[m]) },
+        lineStyle: { width: S.maker === m ? 3 : 1.8 }, data: qData.map((r) => r[j]) })),
+    });
+  }
+
+  // ---------- 페이지: Data Explorer (미연동) ----------
+  const PLANNED_COLUMNS = [
+    ["승강기고유번호", "문자형, 선행 0 보존 (0으로 시작 159,654행)"], ["승강기상태", "운행중·휴지·폐지"],
+    ["제조업체", "표준화 매핑 후 표시"], ["유지관리업체", "미상 별도 표시"], ["시도 · 시군구", ""], ["건물용도(대) · 건물용도(소)", ""],
+    ["승강기 종류 · 정격속도 · 운행층수 · 적재하중", "속도 단위는 원천 정의 확인 후 적용"], ["최초 설치일 · 설치일", "별도 필드로 관리"],
+    ["검사결과이력조회코드", "설치·검사 결합 키 (검사 591행 미매칭)"], ["원천 기준일 · 수집 시각", ""],
+  ];
+  function pageExplorer(el) {
+    el.innerHTML = `
+      <div class="card span-12"><div class="empty">
+        <div class="big">미연동 · 상세 레코드 탐색은 아직 연결되지 않았습니다</div>
+        상세 레코드를 임의로 만들지 않습니다. ${IS_DEMO ? "V0.2에서 설치 현황 CSV(2026-06-30, 893,715행)를 정제해 연결합니다." : "V0.2는 집계 큐브만 연결했고, 정제 원본(data/processed)은 HTML에 넣지 않았습니다."}<br>
+        연결 후 고유번호·건물명·제조사 검색, 열 정렬·필터, 페이지 이동, 선택 데이터 CSV 다운로드를 제공합니다.
+      </div></div>
+      <div class="card span-7"><h2>연결 예정 컬럼</h2><div class="desc">GPT 원본 검토 결과 기준 · 최종 매핑은 데이터 사전 확정 후</div>
+        ${tableHtml("tPlan", [{ key: "c", label: "컬럼" }, { key: "d", label: "비고", fmt: (v) => `<span style="color:#4A5763">${esc(v)}</span>` }],
+          PLANNED_COLUMNS.map(([c, d]) => ({ c, d })))}</div>
+      <div class="card span-5"><h2>연결 조건</h2>
+        <ul class="plain">
+          <li>대용량 원천을 HTML에 통째로 넣지 않고, 필터된 부분 집합만 불러옵니다.</li>
+          <li>개인정보·내부 자료 포함 여부를 확인한 뒤 표시 컬럼을 확정합니다.</li>
+          <li>검사 이력은 설치 1대에 여러 행이 붙으므로 대수 집계와 분리합니다.</li>
+        </ul></div>`;
+    CSV = null;
+  }
+
+  // ---------- 페이지: Data Management ----------
+  function pageDataMgmt(el) {
+    const rows = META.sources.map((s) => ({ name: s.name, date: s.source_date, status: s.status, rows: s.rows, note: s.note }));
+    const Qy = META.quality || null;
+    const QL = [
+      ["install_rows", "설치 CSV 행 수"], ["id_missing_rows", "승강기고유번호 결측 (대수 집계 제외)"], ["id_leading_zero_rows", "선행 0 고유번호 (문자열 보존)"],
+      ["id_duplicate_rows", "고유번호 중복 행"], ["first_date_invalid", "최초설치일자 무효"], ["install_date_invalid", "설치일자 무효"],
+      ["first_after_install", "최초설치일 > 설치일"], ["install_after_snapshot", "설치일 > 기준일"],
+      ["base_units", "설치 기반 대수 (유효 ID, 프로젝트 범위)"], ["base_units_running", "운행중 대수 (프로젝트 범위)"],
+      ["inspect_rows", "검사 CSV 행 수"], ["inspect_full_row_duplicates", "검사 전 컬럼 중복 행"], ["inspect_key_conflicts", "검사 키(조회코드·일자·종류·차수) 충돌 행"],
+      ["inspect_linked_rows", "조회코드 결합 행"], ["inspect_unlinked_rows", "조회코드 미결합 행"], ["inspect_unlinked_codes", "미결합 조회코드 수 (대수로 환산 안 함)"],
+      ["occasional_before_first_install_rows", "최초설치일 이전 수시검사 (이력 제외)"], ["occasional_after_as_of_rows", "기준일 이후 수시검사 (이력 제외)"],
+      ["event_dedup_removed", "같은 승강기·같은 월 중복 제거 (NI→M kit 귀속 등)"],
+      ["scope_excluded_install_rows", "제품 범위 제외 설치 행 (에스컬레이터·무빙워크)"], ["scope_excluded_inspect_rows", "제외 제품에 연결된 검사 행"],
+      ["running_units_all_products", "운행중 대수 · 전제품 (과거 대조값)"],
+      ["inspect_blank_rows", "검사 CSV 전 열 공란 행 (제외)"], ["scope_excluded_inspect_rows_all_files", "제외 제품에 연결된 검사 행 · 전체 파일"],
+      ["inspect_unlinked_rows_event_period", "조회코드 미결합 행 · 월별 실적 기간"], ["occasional_before_cycle_rows", "현 설치주기 이전 수시검사 (RM 교체 전 등, 이월 안 함)"],
+      ["full_cycle_absence_proven_units", "설치주기 전체 수시 부재 입증 대수"],
+      ["rm_install_day_occasional_rows_excluded", "RM 설치일 당일 수시검사 (교체 검사로 보고 MOD 흔적에서 제외)"],
+      ["maker_unmapped_names", "제조사 매핑 없는 이름"], ["maint_unmapped_names", "유지관리업체 매핑 없는 이름"], ["btype_unmapped_rows", "건물용도 매핑 없는 행"],
+      ["speed_missing_rows", "정격속도 결측 (미상)"], ["floors_non_integer_rows", "운행층수 비정수 행"],
+    ].filter(([k]) => Qy && Qy[k] !== undefined).map(([k, l]) => ({ k: l, v: Qy[k] }));
+    const AVL = Object.entries(META.availability || {}).map(([k, v]) => ({ k: { NI: "NI", RM: "RM", MOD_M: "MOD M kit", MOD_T: "MOD T kit", potential: "잠재 RM·MOD" }[k] || k, s: v.status, b: v.basis }));
+    const H = META.history || null;
+    const HF = H ? H.files.map((f) => ({ d: f.base_date, enc: f.encoding === "utf-8-sig" ? "UTF-8 BOM" : f.encoding.toUpperCase(), cols: f.columns,
+      range: `${f.date_min} ~ ${f.date_max}`, rows: f.rows, blank: f.blank_rows, lr: f.linked_rows, ur: f.unlinked_rows, uc: f.unlinked_codes,
+      bd: (f.boundary_days_without_rows || []).join(", ") })) : [];
+    const MY = H ? Object.entries(H.mkit_first_observed.by_year).filter(([y]) => y < H.event_period[0].slice(0, 4))
+      .map(([y, v]) => ({ y, nm: v.NI_moved, rmv: v.RM_moved, nn: v.NI_new, rn: v.RM_new })) : [];
+    const DG = H ? [] : (META.diagnostics || []).map((d) => ({ ym: d.ym, units: d.units, codes: d.unlinked_codes, rows: d.rows }));
+    el.innerHTML = `
+      <div class="card span-12"><h2>데이터 출처와 상태</h2><div class="desc">${IS_DEMO ? "원본 검토 결과(참고) · 대시보드 수치는 아직 DEMO이며 아래 원천과 연결되지 않았습니다" : `${API_ON ? "설치 스냅샷 기준일" : "자료 기준일"} ${esc(META.data_as_of)}${API_ON ? ` · 설치 API 수집 성공 ${esc(META.last_success_at || "—")} (${esc(API_NOTE)})` : ""} · 검사 이력 ${esc((META.coverage && META.coverage.inspection || []).join("~"))} · 행 수는 원본 실측`}</div>
+        ${tableHtml("tSrc", [
+          { key: "name", label: "데이터" }, { key: "date", label: "원천 기준일", fmt: (v) => (v ? esc(v) : NA) },
+          { key: "status", label: "상태", fmt: (v) => `<span class="status-pill ${/미연동/.test(v) ? "warn" : "ok"}">${esc(v)}</span>` },
+          { key: "rows", label: "행 수(실측)", fmt: fmtN }, { key: "note", label: "비고", fmt: (v) => `<span style="color:#4A5763">${esc(v || "")}</span>` },
+        ], rows)}</div>
+      ${AVL.length ? `<div class="card span-6"><h2>지표별 가용 상태</h2><div class="desc">"확인 필요" 지표는 0으로 표시하지 않습니다</div>
+        ${tableHtml("tAvail", [{ key: "k", label: "지표", left: true }, { key: "s", label: "상태", fmt: (v) => `<span class="status-pill ${v === "확정" ? "ok" : "warn"}">${esc(v)}</span>` },
+          { key: "b", label: "근거", left: true, fmt: (v) => `<span style="color:#4A5763;white-space:normal;display:inline-block;max-width:340px">${esc(v || "")}</span>` }], AVL)}</div>` : ""}
+      ${DG.length ? `<div class="card span-6"><h2>판정 불가 진단 (T kit 후보)</h2><div class="desc">NI 중 검사일 당시 만 24년 이상 · 그날까지 수시검사 미관측 · 정밀 누적 회차 미확인인 월별 고유 대수. 시장 실적에 더하지 않음</div>
+        ${tableHtml("tDiag", [{ key: "ym", label: "월", left: true }, { key: "units", label: "진단 대수", fmt: fmtN }, { key: "codes", label: "미결합 조회코드", fmt: fmtN }, { key: "rows", label: "대응 검사 행", fmt: fmtN }], DG)}</div>` : ""}
+      ${H ? `<div class="card span-6"><h2>M kit 최초 관측월 검증 계열</h2><div class="desc">운행중 만 15~23년 코호트 · 과거 파일로 앞당겨진 대수(이동)와 새로 관측된 대수(신규) · 월별 실적에 더하지 않음</div>
+        ${tableHtml("tMkY", [{ key: "y", label: "최초 관측 연도", left: true }, { key: "nm", label: "NI 이동", fmt: fmtN }, { key: "rmv", label: "RM 이동", fmt: fmtN },
+          { key: "nn", label: "NI 신규", fmt: fmtN }, { key: "rn", label: "RM 신규", fmt: fmtN }], MY,
+          { total: { y: "합계", nm: MY.reduce((a, r) => a + r.nm, 0), rmv: MY.reduce((a, r) => a + r.rmv, 0), nn: MY.reduce((a, r) => a + r.nn, 0), rn: MY.reduce((a, r) => a + r.rn, 0) } })}</div>
+      <div class="card span-12"><h2>검사 원본 파일별 검증</h2><div class="desc">공란 행 제외 · 결합 상대 = 제품 범위 적용 전 전국 설치 스냅샷 · 경계 무관측일은 품질 정보이며 파일 누락이나 검사 부재로 단정하지 않음</div>
+        ${tableHtml("tHist", [{ key: "d", label: "기준일", left: true }, { key: "enc", label: "인코딩" }, { key: "cols", label: "열", fmt: fmtN }, { key: "range", label: "실제 검사일" },
+          { key: "rows", label: "실제 행", fmt: fmtN }, { key: "blank", label: "공란 제외", fmt: fmtN }, { key: "lr", label: "결합 행", fmt: fmtN },
+          { key: "ur", label: "미결합 행", fmt: fmtN }, { key: "uc", label: "미결합 코드", fmt: fmtN }, { key: "bd", label: "경계 무관측일", left: true }], HF,
+          { total: { d: "합계", rows: HF.reduce((a, r) => a + r.rows, 0), blank: HF.reduce((a, r) => a + r.blank, 0), lr: HF.reduce((a, r) => a + r.lr, 0), ur: HF.reduce((a, r) => a + r.ur, 0) } })}</div>` : ""}
+      ${QL.length ? `<div class="card span-12"><h2>품질 확인 항목 (파이프라인 실측)</h2>
+        ${tableHtml("tQual", [{ key: "k", label: "항목", left: true }, { key: "v", label: "값", fmt: fmtN }], QL)}</div>` : `
+      <div class="card span-6"><h2>수집 이력</h2>
+        <div class="empty"><div class="big">수집 이력 없음</div>자동 수집은 V0.7에서 연결합니다. 마지막 시도 시각과 성공 시각을 따로 기록합니다.</div></div>`}`;
+    CSV = { name: "data_sources", title: "데이터 출처와 상태", rows,
+      cols: [{ label: "데이터", key: "name" }, { label: "원천 기준일", key: "date" }, { label: "상태", key: "status" }, { label: "행 수", key: "rows" }, { label: "비고", key: "note" }] };
+  }
+
+  function pageSoon(el, id) {
+    const info = {
+      segment: ["Segment Analysis는 V0.6에서 구현합니다", ["건물용도·주택/비주택·정격속도·운행층수·적재하중별 시장", "STO 잠재시장 사용자 지정 조건 (예: 6층 이하, 60m/min 이하, 근린생활·업무·판매)", "조건별 시장 규모와 제조사별 점유율"]],
+      regional: ["Regional Analysis는 V0.6에서 구현합니다", ["시도·시군구별 설치 대수, 시장 규모, 제조사 점유율, 노후 대수", "무료 재배포 가능한 행정구역 GeoJSON + ECharts 지도 (유료 지도 API 미사용)", "지도와 순위 표 전환"]],
+    }[id];
+    el.innerHTML = `<div class="card span-12"><div class="empty"><div class="big">준비 중 · ${info[0]}</div>V0.1 범위는 Overview·NI·MOD·Service·Competitor·Data Explorer입니다.</div>
+      <ul class="plain" style="max-width:640px;margin:0 auto 20px">${info[1].map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      <div class="note" style="text-align:center">지금 적용된 필터는 다른 화면으로 이동해도 유지됩니다.</div></div>`;
+    CSV = null;
+  }
+
+  // ---------- 렌더링 ----------
+  const RENDER = { overview: pageOverview, ni: pageNi, mod: pageMod, service: pageService, competitor: pageCompetitor,
+    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: (el) => pageSoon(el, "segment"), regional: (el) => pageSoon(el, "regional") };
+
+  function render() {
+    charts.splice(0).forEach((c) => c.dispose());
+    const pg = PAGES.find((x) => x[0] === S.page) || PAGES[0];
+    document.getElementById("pageTitle").textContent = pg[1];
+    const snapOnly = pg[0] === "service";
+    document.getElementById("pageSub").textContent = `${pg[2]} · ${snapOnly ? "기간 필터 미적용 (기준일 스냅샷)" : period().label}`;
+    renderNav(); renderFilters(); renderChips();
+    const el = document.getElementById("page");
+    CSV = null;
+    RENDER[pg[0]](el);
+    document.getElementById("btnCsv").disabled = !CSV;
+    document.getElementById("btnCsv").title = CSV ? "현재 화면의 표를 현재 필터 조건으로 내려받습니다" : "이 화면에는 내려받을 데이터가 없습니다";
+  }
+
+  function setState(patch) {
+    Object.assign(S, patch);
+    render();
+  }
+
+  // ---------- 이벤트 ----------
+  document.addEventListener("change", (e) => {
+    const k = e.target.dataset && e.target.dataset.key;
+    if (!k) return;
+    const v = e.target.value;
+    let val;
+    if (["year", "month"].includes(k)) val = +v;
+    else if (["mode", "compare"].includes(k)) val = v;
+    else val = v === "" ? null : +v;
+    setState({ [k]: val });
+  });
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
+    if (!t) return;
+    if (t.matches("nav a")) { e.preventDefault(); location.hash = t.dataset.page; document.getElementById("sidebar").classList.remove("open"); return; }
+    if (t.id === "menuToggle") { document.getElementById("sidebar").classList.toggle("open"); return; }
+    if (t.id === "btnReset") { const page = S.page; S = Object.assign({}, DEFAULT, { page }); local.sort = {}; render(); return; }
+    if (t.id === "btnCsv") { downloadCsv(null); return; }
+    if (t.dataset.clear) { setState({ [t.dataset.clear]: null }); return; }
+    if (t.dataset.spec) { local.niSpec = t.dataset.spec; render(); return; }
+    if (t.dataset.niyear) { local.niYear = t.dataset.niyear; render(); return; }
+    if (t.dataset.nidrill) { local.niDrill = t.dataset.nidrill; render(); return; }
+    if (t.dataset.dl) { downloadCsv(EXTRA_CSV[t.dataset.dl]); return; }
+    if (t.dataset.modseg) { local.modSeg = t.dataset.modseg; render(); return; }
+    if (t.dataset.potorigin) { local.potOrigin = t.dataset.potorigin; render(); return; }
+    if (t.dataset.sort) {
+      const [id, key] = t.dataset.sort.split("|"); const cur = local.sort[id];
+      local.sort[id] = cur && cur.key === key ? { key, asc: !cur.asc } : { key, asc: false }; render(); return;
+    }
+    if (t.dataset.click) { const patch = JSON.parse(t.dataset.click); if (patch.maker !== undefined && patch.maker === S.maker) patch.maker = null; setState(patch); }
+  });
+  window.addEventListener("hashchange", () => {
+    const id = location.hash.slice(1);
+    if (RENDER[id] && id !== S.page) setState({ page: id });
+  });
+
+  renderFreshness();
+  const initial = location.hash.slice(1);
+  if (RENDER[initial]) S.page = initial;
+  render();
+  // 검수용 노출 (화면 동작에는 사용하지 않음)
+  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; } };
+})();

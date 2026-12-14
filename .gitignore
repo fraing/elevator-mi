@@ -1,0 +1,14 @@
+data/raw/
+data/processed/
+*.env
+.env
+fonts/
+node_modules/
+data/api_raw/
+data/api_staging/
+data/api_export/
+__pycache__/
+*.pyc
+dist/
+data/public/
+*.zip

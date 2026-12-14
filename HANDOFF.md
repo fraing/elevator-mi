@@ -1,0 +1,94 @@
+# HANDOFF
+
+## 현재 상태 (2026-12-14 오후, Claude) · V0.7 설치정보 API 7월분 반영
+- Frank 지시로 설치정보 API 2026-07 NI·RM을 대시보드에 반영(NI 1,403 · RM 1,219, 프로젝트 범위). 검사 API·M kit·base_cube는 미반영
+- 재현: `python scripts/build_live_data.py --install data/raw/승강기_설치_현황_20260630.zip --inspect data/raw/승강기_검사_결과_2*.csv --api-install data/api_staging/install_records.csv.gz --api-end 2026-07-31 --api-inspect data/api_staging/inspect_records.csv.gz && python scripts/build_html.py` (12-14 오후 M kit 7월 추가: 785대, NI 7월 1,403→1,397은 같은 달 M kit 귀속 6대)
+- 검증: test_v02_reconcile ALL MATCH, test_contract_v03 ALL MATCH(API 월 인식), ui_consistency 일치, base_cube 반영 전과 동일
+- 계약 변경안(GPT 합의 전): `docs/CONTRACT_PROPOSAL_V0.7_API_JULY.md`
+- 12-14 저녁 검수 반영: `docs/DATA_CONTRACT.md` V0.7 표시 갱신(GPT 검토 전), 대조·교체 절차·주간 계획 `docs/V0.7_API_JULY_RECONCILIATION.md`. 화면: 상단 기준일(설치 스냅샷 기준일·설치 API 반영 월·검사 이력·API 수집 성공), NI 월별/연도별·RM 월별 카드와 툴팁·Data Management에 7월 원천 표시. availability basis에 API 월 '확정' 의미 추가
+- API 수집 원본: Google Drive "승강기 API 주간 수집"(2026/07/W1~W5), 로컬 data/api_staging·api_export (저장소 제외)
+- 주간 업데이트는 2027-01 이후 Frank가 시기 지정. 구상: 로컬 서버 + [업데이트] 버튼, GitHub 무료(공개)+암호화 페이지
+
+## 현재 상태 (2026-12-14 오전, Claude) · V0.7 자동수집 1단계 (API 검증 수집기)
+- `scripts/api_collect.py` (표준 라이브러리만): probe(1단계 검증) / collect(7일 창·페이지 끝까지·totalCount 대조·이어받기·겹침 재조회) / normalize(내용 해시 중복 제거, 자연키 충돌·스냅샷 연결률) / status. 안내 `API_COLLECT.md`, PC 배포본 `/mnt/project-files/elevator-mi-api.zip`
+- 명세 확인(포털 swagger, 12-14): 설치정보 응답에 자료생성일자·운행상태·관리업체·검사결과이력조회코드 없음(국가건물관리번호·건물용도 있음). 안전검사이력 응답에 lastChiefApprDt(자료생성일자)·inspctDe·inspctKindNm·dispWords 있고 설치수시구분·검사차수 없음. 날짜 YYYYMMDD, 예시 번호 2066399/구간 20200901~05
+- 이 클라우드 환경은 apis.data.go.kr 접속 차단(프록시 403) → 실제 호출은 Frank PC에서. 오프라인 검사 `tests/test_api_collect.py` ALL PASS
+- 다음: Frank PC probe 결과(zip) 받아 판정 → 성공 API만 7월~ 수집, build_live_data 결합(승강기고유번호 기준), 예약 실행
+
+
+## 현재 상태 (2026-12-14 저녁, Claude) · V0.3 마무리 + V0.4 RM 검증
+- 계약: GPT V0.3 `docs/DATA_CONTRACT.md` 반영. 설치검사 합격 = `검사종류 == 설치` & `검사결과 ∈ {합격, 보완후합격}` (기존 문자열 규칙과 534,801행 중 차이 0). LIVE에서 event_coverage에 없는 유형(MOD_T)은 '—'
+- 회귀: test_v02_reconcile ALL MATCH(프로젝트·전제품), test_contract_v03 18/18, ui_consistency(기간 밖 '—'·분모 유지 포함), 콘솔 오류 0. events·base 큐브 V0.3과 동일
+- V0.4 RM: `docs/V0.4_RM_RECONCILIATION.md`, `docs/analysis/rm_reconciliation_2018_2026h1.csv` (recon `rm_validation`, 내보내기 `scripts/export_rm_reconciliation.py`)
+  - 2018 6,633 / 2019 3,063 설치검사 미연결 재현. 거의 전부 설치일 당일 '수시'검사로 기록(2019-04부터 설치검사로 전환, 법 개정 연관은 추정). 조회코드 변경으로 설명 가능한 상한 151/109
+  - 2023~2026H1 RM 60,330대 중 60,326대 설치일 당일 '교체설치' 합격 확인
+  - 기존 RM 실적 변경 없음
+  - 규칙 확정·적용(Frank 12-14): RM 설치일 당일 수시는 MOD 아님(교체 검사), RM 이후 다른 날 수시만 RM 후 MOD. 제외 10,153행, RM mod_hist 2,558대 '수시 관측'→'확인 필요'. mclass·reconciliation 불변
+- GPT 인계: `elevator-mi_gpt_v0.4_review.zip` + `docs/GPT_PROMPT_V0.4_REVIEW.md`
+- 보류: NI Top 10 전환(제안만), 화면 RM 연도별 근거 문구(V0.4 문서 7절 제안), 주간 API 수집
+
+## 이전 상태 (2026-12-14 오후, Claude) · V0.3 NI 시장 상세
+- NI·RM 월별 실적 2018-01~2026-06(102개월, 설치 스냅샷 설치일자). M kit 월별은 2026-01~06 유지, 그 밖의 달은 "—". 유형별 기간 = `metadata.event_coverage`
+- 검증: 2018년 이후 NI 255,642대 중 99.998%가 설치일자 = 설치검사 합격일. 2023~ 설치수시구분 × origin 일치 99.99%, 스냅샷 미연결 '신규설치' 코드 연 1~14건 → `metadata.ni_validation`, `docs/V0.3_NI_RECONCILIATION.md`
+- NI 화면: 연도별(연간/동기간) 제조사 누적 + 선택 제조사 M/S 선, 월별(전년 동월 선), 제조사 표 YoY·M/S 증감, 제조사 M/S 추이, 사양·지역·건물용도(상위 20) 당기 vs 비교, 선택 상세(Level 1~4, 7개 차원 분해, 별도 CSV), 검증표
+- 회귀: 기존 reconciliation 키 전부 V0.2와 동일, base_cube 동일, `tests/test_v02_reconcile.py` ALL MATCH(프로젝트·전제품), `tests/ui_consistency.js` 4개 조합 일치·콘솔 오류 0
+- 결과물 `dist/market_dashboard.html` 9.3MB (events_cube 3.1MB)
+- 합의 대기(GPT): `docs/CONTRACT_PROPOSAL_V0.3_NI.md` — event_coverage·ni_validation 계약 반영, 합격 판정 규칙, NI 화면 Top-N 기준, 공단 공식 연간 통계 대조
+- 다음: V0.4 MOD 시장 (RM 2018~2019 설치검사 미연결분 해석 포함)
+
+## 이전 상태 (2026-12-14 오전, Claude) · V0.2 과거 이력
+- 버전: **V0.2 실데이터 + 과거 검사 이력 (LIVE)** — 설치 스냅샷 2026-06-30, 검사 결과 13개 파일(2018-01~2026-06, 9,533,666행)
+- 기준일 분류(NI·RM 공통): M kit 6,255 / 잠재 추정 179,803 / 확인 필요 6,861 / T kit 추정 25,424 (24년+ 수시 관측 22,736). Codex 기준표 전 항목 일치 (`docs/V0.2_RECONCILIATION.md` 10절)
+- 월별 실적은 최신 파일 기간(2026-01~06) 유지. 과거로 앞당겨진·새로 관측된 M kit는 `metadata.history.mkit_first_observed` 검증 계열로만 보존
+- T kit은 정밀 4차 조건 없이 '24년+ 수시 미관측' 추정으로 변경(Codex 문서의 K kit = T kit). 결과물: `dist/market_dashboard.html` (약 6.4MB)
+- 재현: `python scripts/build_live_data.py --install data/raw/승강기_설치_현황_20260630.zip --inspect data/raw/승강기_검사_결과_2*.csv && python scripts/build_html.py && python tests/test_v02_reconcile.py` (전제품 대조는 `--scope all --out /tmp/all --processed /tmp/all --recon data/processed/reconciliation_all_products.json` 추가 실행). 약 2분, 메모리 여유 8GB 이상 권장
+- 재현 후 `python tests/test_v02_reconcile.py`, `node tests/ui_consistency.js`
+- 원본은 `data/raw/`(저장소 제외). 다운로드 목록 `config/inspection_sources.csv`, sha256은 RECONCILIATION 10.6
+- 남은 합의: DATA_CONTRACT.md 본문 반영(GPT 몫, `docs/CONTRACT_PROPOSAL_HISTORY_COVERAGE.md`), 과거 실적 월 공개 범위 재정의
+
+## 이전 상태 (2026-12-11 저녁)
+- V0.2 실데이터: 설치 스냅샷 2026-06-30, NI·RM, 관측 M kit, 검사 이력 범위·품질 건수 (2026 상반기 검사 파일만)
+- 12-11 오후(3): 제품 범위에서 에스컬레이터·무빙워크 제외(기본 `--scope project`, 운행중 836,876대), SCOPE_V2 대조 전 항목 일치. 전제품 재현은 `--scope all`. DATA_CONTRACT.md 본문 반영은 GPT 몫(docs/CONTRACT_PROPOSAL_POST_RM_POTENTIAL_SCOPE_V2.md).
+- 12-11 오후(2): 잠재 RM·MOD = NI(최초설치일) + RM(교체 설치일) 15~23년으로 확대 (Frank 확정). base_cube `cycle_age` 추가. 계약 변경안 docs/CONTRACT_CHANGE_PROPOSAL_POTENTIAL_RM.md (GPT 합의 전).
+- 12-11 오후: GPT 갱신 DATA_CONTRACT.md(V0.2)·관리업체 매핑(40행) 반영, 회귀검수 통과 (RECONCILIATION 7절). 공단 문의 초안 docs/KOELSA_INQUIRY_DRAFT.md.
+
+## 이전 상태 (V0.1)
+- V0.1 UI 프로토타입 (DEMO 데이터), 약 13MB
+- 저장소: 아직 없음. 기준 커밋 없음.
+
+## 검수 결과 (헤드리스 Chrome, 1440px)
+| 검수 기준 | 결과 |
+|---|---|
+| 1. 더블클릭 실행, 6개 화면 탐색 | 통과. 로드 약 0.9초, 콘솔 오류 0건. Segment·Regional은 "준비 중" 화면 |
+| 2. 필터 → KPI·차트·표·CSV 같은 조건 / 제조사 변경 시 분모 유지 | 통과. 필터 4가지 조합에서 월별 차트 합 = 사양 차트 합 = 표 합계 = KPI, 점유율 합 100%. 오티스 선택 전후 NI 전체 동일 |
+| 3. DEMO 표시, Data Explorer 미연동 | 통과. 상단 배너 + 카드별 DEMO 배지 + CSV 머리말. Explorer는 가짜 레코드 없이 미연동 안내 |
+| 4. 자료 기준일·마지막 수집 성공일 분리, 값 없음과 0 구분 | 통과. 2026년 12월 선택 시 "—", 분모 0은 "계산 불가" |
+
+재현: `npm i playwright-core && node tests/ui_consistency.js` (CHROME_PATH 환경변수로 크롬 경로 지정)
+
+## 변경 (2026-12-11)
+- 시장 세그먼트를 NI / RM / MOD(M kit·T kit)로 변경. 정의는 `docs/DATA_CONTRACT.md` 상단.
+- MOD 메뉴를 "RM·MOD Market"으로 변경: RM·M kit·T kit KPI, 월별 RM·MOD 막대, 잠재 RM·MOD 3단계(주홍색), 건물용도별 잠재 3단계 누적, 제조사 표 RM/MOD 전환.
+- Overview에 RM KPI·추이 추가, Competitor 표에 RM 열 추가. 경과연수 필터 구간 변경.
+- 검수: 잠재 KPI = 경과연수 그래프 합 = 건물용도 그래프 합, MOD 월별 합 = 제조사 표 합계, 콘솔 오류 0건.
+
+## 변경 (2026-12-11 오후)
+- T kit 조건에서 "부분교체" 삭제(사용자 정정). 24년+ NI = M kit / T kit / 4차 정밀검사 미통과로 빠짐없이 나뉨.
+- 잠재 시장: 만 경과연수, 15~17·18~20·21~23년차 3단계(주홍), 24년+ 4차 미통과는 회색·합계 제외, MOD 이력 승강기는 잠재 화면에서 집계·표시 안 함.
+- base 큐브에 `origin`, `mod_hist` 열 추가.
+- GPT 전달 프롬프트: `docs/GPT_PROMPT_V0.2_PREP.md`
+
+## 파일 담당
+- Claude: `src/`, `scripts/`, `tests/`, `dist/`
+- GPT: `docs/`(DATA_CONTRACT 제외 신규 문서), `config/`(매핑표·산식, 아직 없음)
+- `docs/DATA_CONTRACT.md`: 변경 시 양쪽 합의
+
+## 다음 작업 후보 (V0.2 이후)
+1. (보류) 검토서 추가 제안, 제조사 지사·공장 매핑 후보 3건 — 별도 합의 후
+2. (Claude) 과거 검사 결과 파일(2018~2025) 결합 → M kit 최초 관측월 재귀속, 이력 없음 확인 범위 확대
+3. T kit: 공단에 정밀검사 누적 회차·최종 통과 코드 확인
+
+## 이전 다음 작업 후보
+1. (GPT) `docs/GPT_PROMPT_V0.2_PREP.md` 작업: 열린 질문 답, 매핑표, 세그먼트 판정 표본 검증
+2. (Claude) V0.2: GPT 결과를 받아 설치·검사 CSV → `base_cube.json`, `events_cube.json` 생성 (`normalize_data.py`, `classify_market.py`, `aggregate_data.py`)
+3. 저장소 생성 후 첫 커밋

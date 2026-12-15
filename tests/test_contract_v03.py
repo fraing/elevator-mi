@@ -22,11 +22,11 @@ IAPI = next((s for s in M["sources"] if s["id"] == "inspect_api" and str(s["stat
 mk_end = months[-1] if IAPI else "2026-06"
 check("months 2018-01~2026-06 (102) [+API 월]", months[0] == "2018-01" and months[101] == "2026-06" and months[-1] == end, months[:1] + months[-1:])
 check("event_coverage", M.get("event_coverage") == {"NI": ["2018-01", end], "RM": ["2018-01", end],
-                                                   "UNCLASSIFIED": ["2018-01", end], "MOD_M": ["2026-01", mk_end]}, M.get("event_coverage"))
+                                                   "UNCLASSIFIED": ["2018-01", end], "MOD_M": ["2019-03", mk_end]}, M.get("event_coverage"))
 check("ni_validation.period = 스냅샷 기간", M["ni_validation"]["period"] == ["2018-01", "2026-06"], M["ni_validation"]["period"])
-check("events 열 순서", E["columns"] == ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "n"], E["columns"])
-check("base 열 순서", B["columns"] == ["status", "origin", "mod_hist", "maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "mclass", "n"], B["columns"])
-check("dims 키", sorted(M["dims"]) == sorted(["maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "status", "origin", "mod_hist", "mclass", "kind"]), sorted(M["dims"]))
+check("events 열 순서", E["columns"] == ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "bseg", "n"], E["columns"])  # bseg: 건물용도 세그먼트 (V0.6·V0.7 제안)
+check("base 열 순서", B["columns"] == ["status", "origin", "mod_hist", "maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "mclass", "bseg", "n"], B["columns"])
+check("dims 키", sorted(M["dims"]) == sorted(["maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "status", "origin", "mod_hist", "mclass", "kind", "bseg"]), sorted(M["dims"]))
 check("availability 상태값", all(v["status"] in ("확정", "최초 관측월", "확인 필요", "추정") for v in M["availability"].values()), M["availability"])
 check("availability MOD_T·potential = 추정", M["availability"]["MOD_T"]["status"] == "추정" and M["availability"]["potential"]["status"] == "추정")
 for k in ("history", "scope", "ni_validation"):
@@ -52,7 +52,15 @@ for i in range(E["length"]):
             api_m[months[d["ym"][i]]] = api_m.get(months[d["ym"][i]], 0) + d["n"][i]
         else:
             y[months[d["ym"][i]][:4]] = y.get(months[d["ym"][i]][:4], 0) + d["n"][i]
-check("V0.3 연도별 NI (스냅샷 기간)", y == EXP_NI, y)
+# 2026-12-15: M kit 월별이 2018년부터 생기면서, 설치월에 첫 수시가 있는 NI는 월별 중복 제거(MOD_M 우선)로 M kit에 귀속된다.
+# 월별 NI + 같은 달 M kit 귀속 = 스냅샷 NI(EXP_NI, 2026은 귀속 34 포함 전 8,635)
+import pandas as _pd
+_c = _pd.read_csv(P("data", "processed", "installations_clean.csv.gz"), dtype=str, keep_default_na=False,
+                  usecols=["origin", "설치일자", "현 주기 첫 적격 수시검사일(2019-03-28~)"])
+_c = _c[(_c["origin"] == "0") & (_c["설치일자"].str[:7] == _c["현 주기 첫 적격 수시검사일(2019-03-28~)"].str[:7])]
+SAME = _c["설치일자"].str[:4].value_counts().to_dict()
+check("V0.3 연도별 NI + 같은 달 M kit 귀속 = 스냅샷 NI", all(y.get(k, 0) + SAME.get(k, 0) == (v if k != "2026" else v + 34) for k, v in EXP_NI.items()),
+      {k: (y.get(k), SAME.get(k, 0), v) for k, v in EXP_NI.items()})
 if API:
     R = json.load(open(P("data", "processed", "reconciliation.json"), encoding="utf-8"))["api_install"]
     RM_ = R.get("monthly_after_mkit_dedup") or R["monthly"]
@@ -66,7 +74,7 @@ if API:
         check("API 월 M kit = inspect_mkit.monthly_final", api_mk == X["monthly_final"], (api_mk, X["monthly_final"]))
         check("API 월 NI + M kit 겹침 = 설치 API NI", sum(v["NI"] for v in RM_.values()) + X["dedup_removed"] == R["NI"], (RM_, X["dedup_removed"], R["NI"]))
 snap = {str(r["year"]): r["units"] for r in NV["snapshot_by_year"] if r["origin"] == "NI"}
-check("검증표 NI = 월별 NI (+2026 M kit 귀속 34)", all(snap[k] == v for k, v in EXP_NI.items() if k != "2026") and snap["2026"] - EXP_NI["2026"] == 34, snap)
+check("검증표 NI = 스냅샷 NI (2026은 +M kit 귀속 34)", all(snap[k] == v for k, v in EXP_NI.items() if k != "2026") and snap["2026"] - EXP_NI["2026"] == 34, snap)
 # V0.4 RM 당일 수시 제외 (2026-12-14 Frank 확정): 제외 10,153행, RM mod_hist 관측 10,125 / 확인 필요 148,587 (전 상태 합계, 규칙 전 12,683 / 146,029)
 Qp = P("data", "processed", "quality.json")
 if os.path.exists(Qp):
@@ -77,6 +85,7 @@ rm_mh = {}
 for i in range(B["length"]):
     if OR[bd["origin"][i]].startswith("최초설치일≠"):
         rm_mh[MH[bd["mod_hist"][i]]] = rm_mh.get(MH[bd["mod_hist"][i]], 0) + bd["n"][i]
-check("RM mod_hist (당일 수시 제외 후)", rm_mh.get("수시검사 이력 관측") == 10125 and rm_mh.get("확인 필요") == 148587, rm_mh)
+# 2026-12-15 MOD 개편: 적격 수시 2019-03-28~ → RM 관측 3,419 / 확인 필요 155,293 (합계 158,712 불변)
+check("RM mod_hist (당일 수시 제외·2019-03-28~)", rm_mh.get("수시검사 이력 관측") == 3419 and rm_mh.get("확인 필요") == 155293, rm_mh)
 print("\nALL MATCH" if not fails else f"\n{len(fails)} FAIL")
 sys.exit(1 if fails else 0)

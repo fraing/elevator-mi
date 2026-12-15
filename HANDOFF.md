@@ -1,5 +1,35 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 오후, Claude) · MOD 판정 및 잠재시장 개편 (V0.5, PR #4)
+- Frank 12-15 "MOD 판정 및 잠재시장 개편 요청" 구현. 아래 오전 "2018년 확장" 절을 대체
+- M kit 적격 수시 = 2019-03-28 이후(`MKIT_FROM`). 그 전 수시는 원본 보존·판정 미사용(908대 = 15~23년 356 + 24년+ 552). NI는 설치일 당일부터, RM은 교체 다음 날부터. 현 주기 첫 적격일 = M kit 적용 추정일, 월별 M kit = 그 월(최초 관측월)
+- 24년+ 관측도 M kit(22,184) + RM 잠재, 24년+ 미관측 = T kit 추정(25,976) + RM 잠재. 15~23 미관측 = RM·MOD 공통 잠재, 확인 필요는 파일 공백일 때만(현재 0). 저장: mclass 6값 + `metadata.mclass_meta`(apply·rm_potential·mod_potential), `metadata.mkit_from`
+- 결과: RM 잠재 235,180(NI 218,376/RM 16,804), MOD 잠재 187,020(171,130/15,890). 요청서 표와 전부 일치. 월별 MOD_M 2019-03~, 7월 API M kit 831(6월까지 적격 수시 있던 570 제외, 이전 785). 같은 달 NI 귀속 1,072 · RM 우선 313
+- 화면: RM·MOD 탭 KPI RM 잠재·MOD 잠재, NI 기준/RM 기준 잠재 차트 분리(15~17/18~20/21~23 공통, 24년+ 회색 RM 전용), 분류표 origin 전환
+- 문서: `docs/V0.5_MOD_POTENTIAL_RECONCILIATION.md`, `docs/analysis/mod_potential_reconciliation_claude.csv`, DATA_CONTRACT 상단 V0.5 블록, `docs/V0.4_MOD_SCREEN_SPEC.md` 0절. GPT 원본 계약안·대조 CSV(/workspace/output/mod-2019/)는 이 환경에서 못 열어 요청서 표와 대조
+- 검증: tests/test_mod_boundaries.py(2019-03-27/28, 만 23/24, RM 당일/다음 날) 외 전체 테스트·UI 테스트 ALL MATCH
+
+## (대체됨 → 위 12-15 오후 절) 2026-12-15 오전 · M kit 월별 2018년 확장
+- Frank 12-15 결정: 수시 사유 구분 없이 모두 MOD, M kit 월별 2018-01부터(전년 동기 비교). 12-14 "현행 유지" 대체
+- 구현: 월별 MOD_M = NI 현 주기 관측창 첫 수시(_hocc) 월, event_coverage MOD_M 2018-01~, API 7월은 2018~ 관측분 제외(785→767), recon monthly_units 전체 월. 화면: RM·MOD 탭 "연도별 RM · M kit 실적"(연간/동기간, 전년 대비)
+- 영향: 같은 달 NI 귀속으로 연도별 NI 78~279대 감소(총 1,353), 2026 H1 M kit 5,782→5,238
+- 계약 변경안 `docs/CONTRACT_PROPOSAL_MKIT_MONTHLY_2018.md`, GPT 프롬프트 `docs/GPT_PROMPT_V0.5_REVIEW.md` (GPT 합의 전)
+
+## 현재 상태 (2026-12-14 밤, Claude) · V0.5 Service 시장
+- 정의: GPT 초안 `docs/V0.5_V0.6_DEFINITION_DRAFT.md` V0.5 절. 기준일 유지관리 대수 = 기준일 운행중 고유번호 1회, 표준 업체명 Top 10 + 기타 + 미상, 분모 = 같은 필터 전체(기타·미상 포함), 제조사 선택은 분모 불변
+- 구현: `build_live_data.service_summary()` → `metadata.service`(규칙·Top·기타·미상·업체명 아닌 표기·확인 필요 3종), recon `service`(by_segment, Top 원본 표기). 화면 pageService: KPI 5개, 업체 막대 검산, 자사 관리, 세그먼트별 100% 막대, 지역 히트맵, 표에 세그먼트 열
+- 매핑 검토(합의 전, 코드 미반영): `docs/V0.5_SERVICE_RECONCILIATION.md` 3절, `scripts/export_maintainer_review.py` → docs/analysis 두 CSV
+- 검증: tests/test_service.py, tests/ui_service.js ALL MATCH. 재빌드 명령은 아래 V0.7 명령 그대로
+
+## 현재 상태 (2026-12-14 저녁, Claude) · 건물용도별 물량 세그먼트 (V0.6·V0.7)
+- 세그먼트 `APT / APT外 / STO / 확인 필요` (Frank 12-14 정정 기준): STO = 건물당 호기수 ≤2 그리고 정격속도 ≤105 m/min, 나머지 중 공동주택 = APT, 그 밖 = APT外. 건물 키 = 주소(괄호 제외), 호기수 = 스냅샷 폐지 제외 대수(+API 신규 ID)
+- 구현: 매핑 `config/building_segment_mapping.csv`, `build_live_data.building_key()/building_segment()`, 큐브 차원 `bseg`(events·base 끝 열), `metadata.building_segment`, recon `building_segment`
+- API 별칭 `기타(육교, 지하도 등)`은 GPT V0.7 검수대로 매핑 안 함(btype 미상 유지, STO 아니면 세그먼트 확인 필요). 큐브는 bseg 빼면 직전 빌드와 차이 0
+- 경계값 검산 recon building_segment.boundary_check, 필터 불변은 ui_segment.js(지역 분할 합 = 전체)
+- 화면: NI `건물용도별 NI`, RM·MOD `건물용도별 잠재`(세그먼트/상세 용도 전환)·`세그먼트별 RM 실적`, Competitor 히트맵(전환)·`세그먼트별 잠재 × 설치 제조사`, 필터 `건물용도 세그먼트`. 선택 상세는 btype 유지
+- 검증: `tests/test_building_segment.py` ALL MATCH(운행중 836,876 = APT 349,774 + APT外 136,824 + STO 350,274 + 확인 필요 4 · 7월 NI 1,397/RM 1,219/M kit 785), `tests/ui_segment.js` ALL MATCH(필터 8종, 콘솔 오류 0), test_v02_reconcile·test_contract_v03(bseg 열 반영)·ui_consistency 일치. 대조표 `docs/BUILDING_SEGMENT_RECONCILIATION.md`
+- 재빌드 명령은 아래 V0.7 명령 그대로
+
 ## 현재 상태 (2026-12-14 밤, Claude) · V0.4 RM 검수 후속 + MOD 화면 명세
 - 계약: `docs/DATA_CONTRACT.md`에 V0.4 변경 표시(NI/RM 정의 명확화, 현 주기 관측창 NI `max(설치일자,2018-01-01)≤검사일≤기준일` · RM `설치일자<검사일≤기준일`, RM 당일 수시 제외 10,153행·2,558대, mclass 0~5, 잠재·T kit 정리). GPT 검토 전
 - RM 검수: `docs/V0.4_RM_REVIEW.md` (세 집단 분모 ①스냅샷 RM ②설치검사일 뒷받침 ③교체설치 표기, 연도 구간 문구, 복수 합격 157대 진단·가설·확인 방법). 키 `recon.rm_validation.multi_pass` 추가

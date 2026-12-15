@@ -46,28 +46,55 @@ let pw; try { pw = require('playwright-core'); } catch (e) { pw = require('playw
       // 임계값 일관성
       const thr = { market: [R.market.growth_pct, 1], segment: [R.segment.growth_pct, 1], region: [R.region.growth_pct, 1], share: [R.share.pp, 1], share_segment: [R.share_segment.pp, 1] };
       const thrBad = res.signals.filter((s) => thr[s.cat] && (s.flagged !== (Math.abs(s.delta) * 100 + 1e-9 >= thr[s.cat][0])) && !s.pinned && !(s.cat === 'market' && s.dir === 'info')).map((s) => s.id);
-      const flaggedDom = document.querySelectorAll('.card:not(:last-child) .sig-list:not(#sig-rest) .sig').length;
+      const flaggedDom = document.querySelectorAll('ul[id^="sig-"]:not(#sig-rest):not(#sig-pinned) .sig').length;
       const restDom = document.querySelectorAll('#sig-rest .sig').length;
-      return { f, n: res.signals.length, flagged: res.summary.total, errs, thrBad, flaggedDom, restDom, csv: E.csv.rows.length,
+      const pinOnly = res.signals.filter((s) => s.pinned && !s.flagged).length;
+      // 근거 보기 링크는 같은 기간·비교 기준을 담는다
+      const linkBad = res.signals.filter((s) => s.link && s.link.page !== 'signals' && !['year', 'month', 'mode', 'compare'].every((k) => s.link.patch[k] === st[k])).map((s) => s.id);
+      const csvHead = E.csv.cols.map((c) => c.label);
+      return { f, n: res.signals.length - pinOnly, flagged: res.summary.total, errs, thrBad, flaggedDom, restDom, csv: E.csv.rows.length - pinOnly, linkBad,
+        csvCols: ['당기 분자', '당기 분모', '비교 분자', '비교 분모', '잠정', '잠정·보류 사유', '절대 변화(대)'].every((c) => csvHead.includes(c)),
+        provOk: res.signals.filter((s) => s.metric && s.cat !== 'info').every((s) => s.provisional === (E.state.year === 2026 && E.state.month >= 7 && ['YTD', 'M', 'Q', 'Y'].includes(E.state.mode) && p.cur.some((i) => window.EMI_DATA.metadata.months[i] >= '2026-07'))),
+        sum: res.summary,
         mkt: res.signals.filter((s) => ['market', 'segment', 'region'].includes(s.cat)).map((s) => s.id + s.text).join('|') };
     }, f);
     ok(`numbers = raw cube ${JSON.stringify(f)} (${r.flagged}/${r.n})`, r.errs.length === 0, r.errs);
     ok(`threshold consistency ${JSON.stringify(f)}`, r.thrBad.length === 0, r.thrBad);
-    ok(`DOM count = engine ${JSON.stringify(f)}`, r.flaggedDom + r.restDom === r.n && r.csv === r.n, r);
+    ok(`DOM count = engine ${JSON.stringify(f)}`, r.flaggedDom + r.restDom === r.n && r.flaggedDom === r.flagged, r);
+    ok(`links keep period/compare ${JSON.stringify(f)}`, r.linkBad.length === 0, r.linkBad);
+    ok(`CSV columns (분자/분모·잠정·사유) ${JSON.stringify(f)}`, r.csvCols);
+    ok(`provisional = API month in period ${JSON.stringify(f)}`, r.provOk, r.sum);
+    ok(`confirmed up/down exclude provisional ${JSON.stringify(f)}`, r.sum.up + r.sum.down + r.sum.provisional + r.sum.warn === r.sum.shown, r.sum);
     // 제조사 선택: 시장·세그먼트·지역 신호 불변, 선택 제조사 고정
-    const r2 = await pg.evaluate(([f, mk]) => { const E = window.__EMI; E.setState({ maker: mk }); const res = E.signals();
+    const r2 = await pg.evaluate(([f, mk]) => { const E = window.__EMI; const b0 = E.signals(); E.setState({ maker: mk }); const res = E.signals();
+      const fl = (x) => x.signals.filter((s) => s.flagged).map((s) => s.id).join(',');
       const out = { mkt: res.signals.filter((s) => ['market', 'segment', 'region'].includes(s.cat)).map((s) => s.id + s.text).join('|'),
+        sameFlagged: fl(res) === fl(b0), sameCounts: ['candidates', 'shown', 'capped', 'up', 'down', 'provisional', 'warn'].every((k) => res.summary[k] === b0.summary[k]),
+        pinCard: !res.signals.some((s) => s.pinned) || !!document.querySelector('#sig-pinned .sig'),
         pinned: res.signals.filter((s) => s.pinned).every((s) => s.maker === mk), hasPinOrNoShare: res.signals.some((s) => s.pinned) || !res.signals.some((s) => s.cat === 'share') };
       E.setState({ maker: null }); return out; }, [f, 2]);
     ok(`maker select keeps market signals ${JSON.stringify(f)}`, r2.mkt === r.mkt && r2.pinned && r2.hasPinOrNoShare, r2);
+    ok(`maker select keeps flagged set·order·counts ${JSON.stringify(f)}`, r2.sameFlagged && r2.sameCounts && r2.pinCard, r2);
   }
+  // M kit 2019-03 부분 월: 당기·비교 어느 쪽이든 M kit 신호 보류
+  for (const f of [{ year: 2019, month: 3, mode: 'M' }, { year: 2020, month: 3, mode: 'M' }, { year: 2020, month: 3, mode: 'Q' }, { year: 2019, month: 4, mode: 'M', compare: 'prev' }]) {
+    const h = await pg.evaluate((f) => { const E = window.__EMI; E.setState(Object.assign({ region: null, bseg: null, speed: null, maker: null, compare: 'yoy', page: 'signals' }, f)); const res = E.signals();
+      return { held: res.signals.some((s) => s.held && s.metric === 'MOD_M'), mkSig: res.signals.filter((s) => s.metric === 'MOD_M' && !s.held).length }; }, f);
+    ok(`M kit 2019-03 held ${JSON.stringify(f)}`, h.held && h.mkSig === 0, h);
+  }
+  const h2 = await pg.evaluate(() => { const E = window.__EMI; E.setState({ year: 2020, month: 4, mode: 'M', compare: 'yoy' }); const res = E.signals();
+    return { held: res.signals.some((s) => s.held), mk: res.signals.some((s) => s.metric === 'MOD_M' && s.cat === 'market') }; });
+  ok('M kit 2020-04 vs 2019-04 not held', !h2.held && h2.mk, h2);
+  // 설정 단일 원천: config insight_rules → metadata.insight_rules → 엔진
+  const cfg = await pg.evaluate(() => { const m = window.EMI_DATA.metadata.insight_rules; const R = window.__EMI.signals().rules; return { has: !!m, ver: m && m.version === R.version, rej: R._rejected.length }; });
+  ok('insight_rules from config used, nothing rejected', cfg.has && cfg.ver && cfg.rej === 0, cfg);
   // Overview 카드 = pickTop(같은 엔진), 근거 보기 이동
   const ov = await pg.evaluate(() => { const E = window.__EMI;
     E.setState({ page: 'overview', region: null, btype: null, bseg: null, speed: null, maker: null, year: 2026, month: 7, mode: 'YTD', compare: 'yoy' });
     const want = window.EMI_INSIGHTS.pickTop(E.signals().signals, 6).map((s) => s.text);
     const got = [...document.querySelectorAll('#ovSignals .sig-text')].map((x) => x.innerText.trim());
     const btn = [...document.querySelectorAll('#ovSignals .sig-go')].find((x) => JSON.parse(x.dataset.go).page === 'competitor' || x.dataset.go.includes('"page":"ni"'));
-    let moved = null; if (btn) { const g = JSON.parse(btn.dataset.go); btn.click(); moved = { want: g, page: E.state.page, ok: Object.entries(g.patch).every(([k, v]) => E.state[k] === v) && E.state.page === g.page }; }
+    let moved = null; if (btn) { const g = JSON.parse(btn.dataset.go); btn.click(); moved = { want: g, page: E.state.page, hash: location.hash, ok: Object.entries(g.patch).every(([k, v]) => E.state[k] === v) && E.state.page === g.page && location.hash === '#' + g.page && ['year', 'month', 'mode', 'compare'].every((k) => k in g.patch) }; }
     return { want, got, moved }; });
   ok('overview card = pickTop', JSON.stringify(ov.want) === JSON.stringify(ov.got) && ov.got.length > 0, ov);
   ok('근거 보기 moves page+filter', ov.moved === null || ov.moved.ok, ov.moved);

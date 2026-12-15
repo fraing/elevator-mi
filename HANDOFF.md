@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 저녁 2, Claude) · V0.8 자동 인사이트 (Market Signals)
+- 가이드북 Part 8/02·로드맵 V0.8: 규칙 기반(유료 AI 미사용) 증감률·M/S 변화·데이터 품질 신호. 큐브·metadata·기존 지표 값 불변
+- `src/insights.js` 규칙 엔진(`EMI_INSIGHTS.buildSignals`, Node 공용) + `app.js signalFacts()`(화면과 같은 필터·agg) → 새 메뉴 `Market Signals`(전체 목록·판정 규칙·CSV) + Overview 요약 카드 6건, 각 신호 "근거 보기" = 해당 화면·필터 이동
+- `build_html.py`에 `/*__INSIGHTS__*/` 자리(src/index.html) 추가. 임계값은 `metadata.insight_rules`로 덮어쓰기 가능(현재 없음 = 초안 기본값)
+- 계약 변경안(GPT 합의 전) `docs/CONTRACT_PROPOSAL_V0.8_INSIGHTS.md`, 프롬프트 `docs/GPT_PROMPT_V0.8_REVIEW.md`, 샘플 `docs/analysis/market_signals_samples.csv`
+- 검증: `node tests/test_insights.js`(경계값 등 단위), `node tests/ui_signals.js`(신호 숫자 = 원본 큐브 독립 재계산, 필터 7종) ALL, 기존 ui_consistency·ui_segment·ui_service·ui_v06, test_serve·test_weekly_update 통과
+
 ## 현재 상태 (2026-12-15 저녁, Claude) · V0.7 자동수집 준비 (예약 실행 없음)
 - Frank 12-15 결정: 주간 재계산 = PC 증분 계산, 새 기준일 설치현황 파일이 나와도 이전 파일 보관, 자동 실행 시작 시점은 Frank가 지정
 - `scripts/api_layer.py`(표준 라이브러리만): API 월 이벤트·metadata 문구 계산. `build_live_data.py`도 이 모듈을 호출(기존 pandas API 함수 삭제). 결과는 이전 빌드와 바이트 단위 같음(+ `metadata.api_through`)

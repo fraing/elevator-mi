@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 오전, Claude) · M kit 월별 2018년 확장
+- Frank 12-15 결정: 수시 사유 구분 없이 모두 MOD, M kit 월별 2018-01부터(전년 동기 비교). 12-14 "현행 유지" 대체
+- 구현: 월별 MOD_M = NI 현 주기 관측창 첫 수시(_hocc) 월, event_coverage MOD_M 2018-01~, API 7월은 2018~ 관측분 제외(785→767), recon monthly_units 전체 월. 화면: RM·MOD 탭 "연도별 RM · M kit 실적"(연간/동기간, 전년 대비)
+- 영향: 같은 달 NI 귀속으로 연도별 NI 78~279대 감소(총 1,353), 2026 H1 M kit 5,782→5,238
+- 계약 변경안 `docs/CONTRACT_PROPOSAL_MKIT_MONTHLY_2018.md`, GPT 프롬프트 `docs/GPT_PROMPT_V0.5_REVIEW.md` (GPT 합의 전)
+
 ## 현재 상태 (2026-12-14 밤, Claude) · V0.5 Service 시장
 - 정의: GPT 초안 `docs/V0.5_V0.6_DEFINITION_DRAFT.md` V0.5 절. 기준일 유지관리 대수 = 기준일 운행중 고유번호 1회, 표준 업체명 Top 10 + 기타 + 미상, 분모 = 같은 필터 전체(기타·미상 포함), 제조사 선택은 분모 불변
 - 구현: `build_live_data.service_summary()` → `metadata.service`(규칙·Top·기타·미상·업체명 아닌 표기·확인 필요 3종), recon `service`(by_segment, Top 원본 표기). 화면 pageService: KPI 5개, 업체 막대 검산, 자사 관리, 세그먼트별 100% 막대, 지역 히트맵, 표에 세그먼트 열

@@ -6,8 +6,8 @@
 - origin: NI = 최초설치일자 = 설치일자, RM = 다름. 날짜·ID가 무효면 판정 불가.
 - V0.3 (2026-12-14): NI·RM·분류 불가 월별 이벤트를 2018-01(공개 검사 관측창 시작)부터 기록. 유형별 기간 = metadata.event_coverage.
   metadata.ni_validation = 설치 스냅샷 NI·RM ↔ 설치검사 원본 대조 (설치일자 = 설치검사 합격일, 설치수시구분 × origin).
-- 월별 MOD_M 이벤트(기존 공개 범위): NI origin + 최신 검사 파일 기간 안의 최초 관측 수시검사일 월.
-  과거 파일로 앞당겨지거나 새로 관측된 월은 검증 계열(history.mkit_first_observed)로만 보존하고 이벤트에 더하지 않는다.
+- 월별 MOD_M 이벤트 (2026-12-15 Frank 결정): NI origin + 현 설치주기 관측창 max(설치일자, 2018-01-01)~기준일의 첫 수시검사일 월, 승강기당 1회.
+  수시검사 사유(용도변경·민원요청·부분교체 등)를 구분하지 않고 모두 MOD로 본다. 2018-01부터 공개(전년 동기 비교는 2019년부터).
 - 기준일 분류 mclass (2026-12-14 NI·RM 공통, HISTORY_COVERAGE_REVIEW.md):
   운행중 NI·RM, cycle_age = 설치일자 기준 만 경과연수, 관측창 = max(설치일자, 2018-01-01) ~ 기준일 '검사종류 = 수시'.
   RM은 설치일 당일 수시(교체 검사)를 제외하고 그 뒤의 수시만 RM 후 MOD로 본다 (2026-12-14 Frank 확정).
@@ -547,7 +547,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
 
     # ---- 이벤트 (월별, 운행 상태 필터 없음) ----
     # V0.3 (2026-12-14): NI·RM·분류 불가는 설치 스냅샷 설치일자로 2018-01부터 기록 (공개 검사 관측창과 같은 시작).
-    # MOD_M은 기존대로 최신 검사 파일 기간만 (Frank 12-14 "현행 유지"). 유형별 기간은 metadata.event_coverage.
+    # MOD_M도 2018-01부터 (2026-12-15 Frank 결정, 수시 사유 전체 = MOD). 유형별 기간은 metadata.event_coverage.
     hist_start = max(pd.Timestamp(ARCHIVE_FLOOR), arch_start)
     # V0.7 (2026-12-14): 설치정보 API(스냅샷 기준일 이후 설치분)가 있으면 NI·RM 월을 api_end까지 늘린다
     api_end_ts = pd.Timestamp(api_end) if (api_install and api_end) else None
@@ -560,8 +560,10 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     for k, kind in [(0, "NI"), (1, "RM"), (2, "UNCLASSIFIED")]:
         s = V[(V["_origin"] == k) & V["_iym"].isin(mset)]
         ev_parts.append(pd.DataFrame({"_id": s["_id"], "ym": s["_iym"], "kind": kind}))
-    m = V[(V["_origin"] == 0) & V["_first_occ"].notna()]
-    m = m.assign(ym=m["_first_occ"].dt.strftime("%Y-%m"))
+    # 2026-12-15 Frank 결정: 수시검사 사유(용도변경·민원·부분교체 등) 구분 없이 MOD로 보고, M kit 월별을 2018-01부터 공개.
+    # NI 현 설치주기 관측창 max(설치일자, 2018-01-01)~기준일의 첫 수시검사일 월에 1대 (기준일 분류 M kit와 같은 첫 관측일 _hocc).
+    m = V[(V["_origin"] == 0) & V["_hocc"].notna()]
+    m = m.assign(ym=m["_hocc"].dt.strftime("%Y-%m"))
     m = m[m["ym"].isin(mset)]
     ev_parts.append(pd.DataFrame({"_id": m["_id"], "ym": m["ym"], "kind": "MOD_M"}))
     ev = pd.concat(ev_parts, ignore_index=True)
@@ -722,7 +724,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
 
     recon = {
         "monthly_units": {ym: {k: int(monthly.loc[ym, k]) if k in monthly.columns and ym in monthly.index else 0
-                               for k in KINDS} for ym in ev_months},
+                               for k in KINDS} for ym in months},  # 2026-12-15: 전체 월(M kit 2018~ 포함)
         "monthly_rows": {ym: {k: int(monthly_rows.loc[ym, k]) if k in monthly_rows.columns and ym in monthly_rows.index else 0
                               for k in ["NI", "RM", "MOD_M"]} for ym in ev_months},
         "distinct_units": {k: int(v) for k, v in distinct.items()},
@@ -766,7 +768,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "last_success_at": (api_info.get("last_success_at") if api_info else None) or now,
         "months": months,
         "event_coverage": {"NI": [months[0], months[-1]], "RM": [months[0], months[-1]], "UNCLASSIFIED": [months[0], months[-1]],
-                           "MOD_M": [ev_months[0], (months[-1] if (api_info and api_info.get("inspect_mkit")) else ev_months[-1])]},
+                           "MOD_M": [months[0], (months[-1] if (api_info and api_info.get("inspect_mkit")) else ev_months[-1])]},
         "dims": dims,
         "colors": colors,
         "focus_maker": next((i for i, n in enumerate(makers) if n.startswith("현대엘리베이터")), 0),
@@ -774,7 +776,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             "NI": {"status": "확정", "basis": f"설치일자 월 ({months[0]}~{months[-1]}), 설치 스냅샷 {as_of_ts.date()} 현존분 · 설치일자 = 설치검사 합격일 확인 · 철거·삭제된 승강기는 빠짐" + api_note},
             "RM": {"status": "확정", "basis": f"최초설치일자 ≠ 설치일자, 설치일자 월의 승강기 대수 · 설치 스냅샷 {as_of_ts.date()} 현존분 {months[0]}~{ev_months[-1]}"
                    + (f" · {api_range} 설치정보 API 수집분 · 추후 변경 가능" if api_info else "") + " · 연도 구간별 검사 근거는 RM 차트 각주"},
-            "MOD_M": {"status": "최초 관측월", "basis": f"월별 실적 = 검사 파일 {Q['event_period'][0]}~{Q['event_period'][1]} 안의 첫 수시검사일 월(NI). 과거 파일로 앞당겨진 {mkit_totals['NI_moved'] + mkit_totals['RM_moved']:,}대·새로 관측된 {mkit_totals['NI_new'] + mkit_totals['RM_new']:,}대는 검증 계열로만 보존" + mk_note},
+            "MOD_M": {"status": "최초 관측월", "basis": f"월별 실적 = NI 현 설치주기 관측창 max(설치일자, {months[0]}-01)~{as_of_ts.date()}의 첫 수시검사일 월, 승강기당 1회. 수시검사 사유(용도변경·민원요청·부분교체 등) 구분 없이 MOD로 봄 (2026-12-15). "
+                      f"{months[0][:4]}년은 관측 시작 연도라 그 전 수시가 있던 승강기도 첫 관측으로 잡혀 과대될 수 있음. 같은 달 NI 설치와 겹치면 월별 중복 제거 규칙(MOD_M 우선)" + mk_note},
             "MOD_T": {"status": "추정", "basis": "기준일 운행중 NI·RM 만 24년 이상 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측. 2018년 이전 공백 있음. 잠재 합계 제외. 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-14)"},
             "potential": {"status": "추정", "basis": f"운행중 NI·RM 만 15~23년 · 공개 검사 이력({Q['archive']['covered_from']}~{Q['inspect_coverage'][1]})에서 현 설치주기 수시검사 미관측 · 만 15년 도달일 이후 관측 범위 확보분. 2017년 도달 미관측군은 확인 필요. 설치주기 전체 부재 입증 아님"},
         },
@@ -1162,7 +1165,7 @@ def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
     - 같은 검사(승강기고유번호, 검사일, 검사종류)가 여러 번 승인되면 최신 lastChiefApprDt 1건만 쓴다.
     - 검사종류 = 수시, 검사일 ∈ (스냅샷 기준일, api_end], 제품 범위 제외는 설치 CSV와 같다.
     - origin: 같은 기간 설치정보 API에 있는 ID는 그 설치(NI/RM, 최초설치일 = 그 설치일자)를, 없으면 6/30 스냅샷 origin을 쓴다.
-    - NI origin이고 최초설치일자 이후 수시이며, 검사 파일 기간(최신 파일 시작일~기준일)에 수시가 없던 승강기만 첫 수시 월에 1대.
+    - NI origin이고 최초설치일자 이후 수시이며, 현 주기 관측창(2018-01-01~기준일)에 수시가 없던 승강기만 첫 수시 월에 1대 (2026-12-15).
     - 스냅샷·설치 API 어디에도 없는 ID는 미연결로 세고 넣지 않는다. 속성은 스냅샷, 없으면 설치 API 행."""
     frames = [pd.read_csv(p, dtype=str, keep_default_na=False, encoding="utf-8-sig") for p in paths]
     A = pd.concat(frames, ignore_index=True)
@@ -1190,14 +1193,14 @@ def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
     A = A[~ex & (A["_id"] != "")]
     O = A[A["_kind"] == OCC].copy()
     info["occ_rows_in_period"] = int(len(O))
-    snap = V.drop_duplicates("_id").set_index("_id")[["_origin", "_first", "_first_occ"]]
+    snap = V.drop_duplicates("_id").set_index("_id")[["_origin", "_first", "_hocc"]]
     apiv = api_ev[api_ev["kind"].isin(["NI", "RM", "UNCLASSIFIED"])].drop_duplicates("_id").set_index("_id")
     in_api = O["_id"].isin(apiv.index)
     in_snap = O["_id"].isin(snap.index)
     info["occ_unlinked_rows"] = int((~in_api & ~in_snap).sum())
     O["_org"] = np.where(in_api, O["_id"].map(apiv["kind"]).map({"NI": 0, "RM": 1, "UNCLASSIFIED": 2}), O["_id"].map(snap["_origin"]))
     O["_firstd"] = O["_id"].map(snap["_first"]).where(~in_api, O["_id"].map(apiv["_inst"]))
-    O["_h1"] = O["_id"].map(snap["_first_occ"])
+    O["_h1"] = O["_id"].map(snap["_hocc"])  # 2018~기준일 현 주기에 이미 수시가 관측된 승강기는 제외
     O = O[~(~in_api & ~in_snap)]
     info["occ_origin_rows"] = {k: int((O["_org"] == v).sum()) for k, v in (("NI", 0), ("RM", 1), ("UNCLASSIFIED", 2))}
     N = O[O["_org"] == 0]

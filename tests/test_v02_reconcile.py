@@ -108,15 +108,17 @@ def synthetic():
     assert T[("24년 이상", "NI")]["t_kit"] == 1 and T[("24년 이상", "NI")]["observed_24"] == 1, T[("24년 이상", "NI")]  # A4 / A2
     mt = r["mkit_first_observed"]["totals"]
     assert (mt["NI_new"], mt["RM_new"]) == (1, 1), mt
-    assert sum(v["MOD_M"] for v in mu.values()) == 2                                  # 과거 관측은 월별 실적에 더하지 않음
+    assert sum(v["MOD_M"] for v in mu.values()) == 3 and mu["2018-03"]["MOD_M"] == 1    # 2026-12-15: 과거 파일 첫 관측(B1 2018-03)도 월별 실적
+    assert sum(v["MOD_M"] for k, v in mu.items() if k < "2026-01") == 1                # RM(B4)은 월별 M kit에 넣지 않음 (NI만)
     print("synthetic OK")
 
 
 # 프로젝트 범위(에스컬레이터·무빙워크 제외) 대조값: CONTRACT_PROPOSAL_POST_RM_POTENTIAL_SCOPE_V2.md
 EXPECTED_PROJECT = {
     "running_units": 836876, "scope_excluded_install_rows": 42010, "scope_excluded_inspect_rows": 24597,
-    "monthly_units": {"2026-01": (1600, 944, 1199), "2026-02": (1268, 808, 706), "2026-03": (1464, 1035, 860),
-                      "2026-04": (1540, 1680, 1139), "2026-05": (1378, 1600, 835), "2026-06": (1351, 1673, 1043)},
+    # M kit: 2026-12-15 Frank 결정 후 = NI 현 주기 관측창(2018~)의 첫 수시 월 (이전 H1 전용 값 1199/706/860/1139/835/1043)
+    "monthly_units": {"2026-01": (1600, 944, 765), "2026-02": (1268, 808, 645), "2026-03": (1464, 1035, 850),
+                      "2026-04": (1540, 1680, 1127), "2026-05": (1378, 1600, 829), "2026-06": (1351, 1673, 1022)},
 }
 
 # 과거 검사 이력 (HISTORY_COVERAGE_REVIEW.md, 2026-12-14)
@@ -205,6 +207,14 @@ def check_project(r):
         if got != e: bad.append(f"mkit {y} {got} != {e}")
     for k, e in EXPECTED_CHECKS.items():
         if r.get("history_checks", {}).get(k) != e: bad.append(f"check {k} {r.get('history_checks', {}).get(k)} != {e}")
+    # 2026-12-15 M kit 월별 2018~: 정제 원본(NI · 현 주기 첫 수시월)으로 다시 센 값 = 월별 MOD_M (스냅샷 기간 2018-01~2026-06)
+    cp = os.path.join(ROOT, "data", "processed", "installations_clean.csv.gz")
+    if os.path.exists(cp):
+        c = pd.read_csv(cp, dtype=str, keep_default_na=False, usecols=["origin", "현 주기 최초 관측 수시검사일(2018~)"])
+        want = c.loc[(c["origin"] == "0") & (c["현 주기 최초 관측 수시검사일(2018~)"] != ""), "현 주기 최초 관측 수시검사일(2018~)"].str[:7].value_counts()
+        for ym, v in r["monthly_units"].items():
+            if ym <= "2026-06" and v["MOD_M"] != int(want.get(ym, 0)): bad.append(f"M kit 재집계 {ym} {v['MOD_M']} != {int(want.get(ym, 0))}")
+        if not any(ym < "2026-01" and v["MOD_M"] for ym, v in r["monthly_units"].items()): bad.append("M kit 2018~2025 월별 없음")
     return bad
 
 

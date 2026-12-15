@@ -1,4 +1,4 @@
-/* Elevator Market Intelligence · V0.3 (LIVE: NI·RM 2018~ 월별, 관측 M kit 2026 상반기 / DEMO 겸용)
+/* Elevator Market Intelligence · V0.3 (LIVE: NI·RM·M kit 2018~ 월별 / DEMO 겸용)
  * 모든 KPI·차트·표·CSV는 아래 agg()가 같은 필터 상태(S)로 계산한 결과만 사용한다.
  * 데이터 형식은 docs/DATA_CONTRACT.md 참조.
  */
@@ -161,6 +161,7 @@
   const MOD_KINDS = T_UNVERIFIED ? [KIND.MOD_M] : MOD_ALL;
   const MOD_NAME = T_UNVERIFIED ? "M kit" : "MOD";
   const MK_NOTE = M_OBSERVED ? " (최초 관측월)" : "";
+  const MY_FIRST = META.event_coverage && META.event_coverage.MOD_M ? META.event_coverage.MOD_M[0].slice(0, 4) : "—";
   // 잠재 막대: 15~23년 = 잠재 추정(공개 이력 수시 미관측), 24년 이상(회색) = T kit 추정. mclass가 없으면 예전 mod_hist 기준
   function potAgeMap(extra, group) {
     const g = group || [POT_AGE];
@@ -805,10 +806,14 @@
           : T_UNVERIFIED ? kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, CHECK(AV.MOD_T.basis), "", "정밀검사 누적 4차 통과 근거 확보 전") : kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, fmtN(tk), "대", `${p.cmpLabel} ${fmtYoY(growth(tk, tkP))}`)}
         ${POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~23년차)" : "잠재 RM·MOD (15~23년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 24년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
       </div>
+      ${IS_DEMO ? "" : (() => { const ys = local.niYear; return `<div class="card span-12"><div class="card-head"><div><h2>연도별 RM · M kit 실적 ${demoTag}</h2>
+        <div class="desc">${ys === "YTD" ? `각 연도 1~${S.month}월 동기간` : "연간"} · 막대 위 숫자 = 전년 대비 증감률 · M kit = NI 현 설치주기 첫 수시검사월(사유 구분 없음, 승강기당 1회) · *는 일부 월만 있는 해 · ${MY_FIRST}년은 공개 검사 파일 첫해라 그 전 수시가 있던 승강기도 첫 관측으로 잡혀 과대될 수 있음 · 막대를 누르면 그 연도 선택</div></div>
+        <div class="tools"><div class="seg">${[["Y", "연간"], ["YTD", `1~${S.month}월 동기간`]].map(([k, l]) => `<button data-niyear="${k}" class="${ys === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart" id="modYearly"></div></div>`; })()}
       <div class="card span-7"><h2>월별 RM·MOD 실적 ${demoTag}</h2><div class="desc">${S.year}년 · 왼쪽 막대 RM, 오른쪽 막대 ${K_MODE ? `M kit${MK_NOTE} (T kit 추정은 기준일 물량)` : T_UNVERIFIED ? `M kit${MK_NOTE} · T kit 확인 필요` : "MOD(M kit + T kit 누적)"}${API_ON ? ` · RM ${API_NOTE}` : ""}${IAPI_ON ? ` · ${IAPI_NOTE}` : ""}</div>
         <div class="chart" id="modMonthly"></div>
         ${IS_DEMO ? "" : `<div class="note" id="modRmNote">${(() => { const ix = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]).filter((v) => v !== undefined); const notes = [...new Set(ix.map(rmBasis).filter(Boolean))];
-          return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>RM과 M kit는 두 지표가 함께 제공되는 월(${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")})에만 나란히 비교합니다. 그 밖의 M kit와 증감률은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
+          return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>M kit 월별 실적 기간 ${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")} · M kit = NI 현 설치주기 첫 수시검사월(용도변경·민원요청·부분교체 등 사유 구분 없음, 승강기당 1회) · 기간 밖은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
       <div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div>
         ${HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div>
         <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(24년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
@@ -830,6 +835,27 @@
     const avail = months.filter((v) => v !== undefined);
     const byKind = agg(EV, { flt: evFlt(), ym: avail, kind: [KIND.RM, KIND.MOD_M, KIND.MOD_T], group: ["ym", "kind"] });
     const ser = [["RM", KIND.RM, "#4978AD", "rm"], [`MOD M kit${MK_NOTE}`, KIND.MOD_M, "#123C3A", "mod"]].concat(T_UNVERIFIED ? [] : [["MOD T kit", KIND.MOD_T, "#4FA7A0", "mod"]]);
+    if (!IS_DEMO) {
+      const years = [...new Set(MONTHS.map((m) => +m.slice(0, 4)))];
+      const upTo = local.niYear === "YTD" ? S.month : 12;
+      const ser = [["RM", KIND.RM, "#4978AD"], [`M kit${MK_NOTE}`, KIND.MOD_M, "#123C3A"]].map(([name, kd, color]) => {
+        const ix = years.map((y) => Array.from({ length: upTo }, (_, i) => ymIndex[ymKey(y, i + 1)]).filter((v) => v !== undefined && covered(kd, v)));
+        const part = ix.map((a) => a.length < upTo);
+        const v = ix.map((a) => (a.length ? evSum([kd], a) : null));
+        const yoy = v.map((x, j) => (j === 0 || x === null || v[j - 1] === null || part[j] || part[j - 1] ? null : v[j - 1] === 0 ? NaN : x / v[j - 1] - 1));
+        return { name, color, v, yoy, part, ix };
+      });
+      const lab = years.map((y, j) => `${y}${ser.some((r) => r.part[j] && r.ix[j].length) ? "*" : ""}`);
+      chart("modYearly", {
+        tooltip: { trigger: "axis", formatter: (arr) => { const j = arr[0].dataIndex;
+          return `<b>${years[j]}년 ${local.niYear === "YTD" ? `1~${S.month}월` : "연간"}</b><br>` + ser.map((r) => `${r.name} ${tipN(r.v[j])}${r.part[j] && r.ix[j].length ? ` (자료 ${r.ix[j].length}개월)` : ""} · 전년 대비 ${r.v[j] === null ? "—" : r.yoy[j] === null ? "비교 불가(기간 다름·첫해)" : fmtPctTxt(r.yoy[j])}`).join("<br>"); } },
+        legend: { top: 0 }, grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+        xAxis: { type: "category", data: lab, axisLabel }, yAxis: { type: "value", axisLabel, splitLine },
+        series: ser.map((r) => ({ name: r.name, type: "bar", barMaxWidth: 26, itemStyle: { color: r.color },
+          data: r.v.map((x, j) => (x === null ? null : { value: x, itemStyle: years[j] === S.year ? { borderColor: "#18232D", borderWidth: 1.5 } : undefined })),
+          label: { show: true, position: "top", fontSize: 10, color: "#5B6770", formatter: (x) => { const y = r.yoy[x.dataIndex]; return y === null || Number.isNaN(y) ? "" : `${y > 0 ? "+" : ""}${(y * 100).toFixed(0)}%`; } } })),
+      }, (e) => setState({ year: years[e.dataIndex] }));
+    }
     chart("modMonthly", {
       tooltip: { trigger: "axis", formatter: (arr) => {
         const m = arr[0].dataIndex; let t = `<b>${S.year}년 ${m + 1}월</b><br>`;
@@ -1199,7 +1225,7 @@
           { key: "b", label: "근거", left: true, fmt: (v) => `<span style="color:#4A5763;white-space:normal;display:inline-block;max-width:340px">${esc(v || "")}</span>` }], AVL)}</div>` : ""}
       ${DG.length ? `<div class="card span-6"><h2>판정 불가 진단 (T kit 후보)</h2><div class="desc">NI 중 검사일 당시 만 24년 이상 · 그날까지 수시검사 미관측 · 정밀 누적 회차 미확인인 월별 고유 대수. 시장 실적에 더하지 않음</div>
         ${tableHtml("tDiag", [{ key: "ym", label: "월", left: true }, { key: "units", label: "진단 대수", fmt: fmtN }, { key: "codes", label: "미결합 조회코드", fmt: fmtN }, { key: "rows", label: "대응 검사 행", fmt: fmtN }], DG)}</div>` : ""}
-      ${H ? `<div class="card span-6"><h2>M kit 최초 관측월 검증 계열</h2><div class="desc">운행중 만 15~23년 코호트 · 과거 파일로 앞당겨진 대수(이동)와 새로 관측된 대수(신규) · 월별 실적에 더하지 않음</div>
+      ${H ? `<div class="card span-6"><h2>M kit 최초 관측월 검증 계열</h2><div class="desc">운행중 만 15~23년 코호트 · 2026 상반기 첫 관측 기준(12-14까지의 월별 규칙)과 2018년 이후 첫 관측의 차이 · 이동 = 과거 파일로 앞당겨진 대수, 신규 = 과거 파일에서만 관측 · 2026-12-15부터 월별 실적은 2018년 이후 첫 관측 기준</div>
         ${tableHtml("tMkY", [{ key: "y", label: "최초 관측 연도", left: true }, { key: "nm", label: "NI 이동", fmt: fmtN }, { key: "rmv", label: "RM 이동", fmt: fmtN },
           { key: "nn", label: "NI 신규", fmt: fmtN }, { key: "rn", label: "RM 신규", fmt: fmtN }], MY,
           { total: { y: "합계", nm: MY.reduce((a, r) => a + r.nm, 0), rmv: MY.reduce((a, r) => a + r.rmv, 0), nn: MY.reduce((a, r) => a + r.nn, 0), rn: MY.reduce((a, r) => a + r.rn, 0) } })}</div>

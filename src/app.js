@@ -1,4 +1,4 @@
-/* Elevator Market Intelligence · V0.3 (LIVE: NI·RM·M kit 2018~ 월별 / DEMO 겸용)
+/* Elevator Market Intelligence · V0.8 (LIVE: NI·RM·M kit 2018~ 월별 + 규칙 기반 Market Signals / DEMO 겸용)
  * 모든 KPI·차트·표·CSV는 아래 agg()가 같은 필터 상태(S)로 계산한 결과만 사용한다.
  * 데이터 형식은 docs/DATA_CONTRACT.md 참조.
  */
@@ -297,6 +297,7 @@
   // ---------- 공통 UI ----------
   const PAGES = [
     ["overview", "Market Overview", "NI·RM·MOD·서비스 시장 요약"],
+    ["signals", "Market Signals", "규칙 기반 자동 인사이트 (증감률·M/S 변화·데이터 품질)"],
     ["ni", "NI Market", "신규 설치 시장"],
     ["mod", "RM·MOD Market", "RM 실적, MOD(M kit) 실적, T kit 추정과 잠재 시장"],
     ["service", "Service Market", "유지관리 시장 (기준일 스냅샷)"],
@@ -325,9 +326,9 @@
       ? `<b>DEMO</b> · 화면의 수치는 모두 가상 값입니다. 실제 시장 실적이나 공단 공식 통계가 아니며, 실제 데이터는 아직 연결되지 않았습니다. (DEMO 기준월 ${META.reference_month})`
       : "";
     document.getElementById("demoBanner").style.display = IS_DEMO ? "" : "none";
-    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.7 실데이터 · 설치 API ${MONTHS[API_FROM]}~` : "V0.3 실데이터 · NI 상세");
+    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.8 실데이터 · 자동 인사이트 · 설치 API ${MONTHS[API_FROM]}~` : "V0.8 실데이터 · 자동 인사이트");
     const src = document.getElementById("dataSrc"); if (src) src.textContent = IS_DEMO ? "데이터: 가상 DEMO" : `데이터: 공공데이터포털 · 기준일 ${META.data_as_of}`;
-    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.3"}`;
+    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.8"}`;
   }
 
   function opt(v, label, cur) { return `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${esc(label)}</option>`; }
@@ -519,6 +520,7 @@
           : K_MODE ? kpi("잠재 RM·MOD 추정 (15~23년차)", fmtN(pot), "대", `공개 이력 수시 미관측 · 확인 필요 ${fmtNU(chkTot, "대")} 별도 · 운행 대수의 ${fmtPct(share(pot, run))}`)
           : kpi("잠재 RM·MOD (15~23년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
       </div>
+      ${signalsCard(computeSignals(), 6)}
       <div class="card span-8"><div class="card-head"><div><h2>월별 NI·RM·MOD 추이 ${demoTag}</h2>
         <div class="desc">최근 24개월 · 기준월 ${p.endIdx !== null ? MONTHS[p.endIdx] : "—"}까지 · ${META.event_coverage && META.event_coverage.MOD_M ? `M kit 월별 실적은 ${META.event_coverage.MOD_M[0]}부터 · ` : ""}${K_MODE ? `M kit${MK_NOTE} · T kit 추정은 기준일 물량이라 추이에 없음` : T_UNVERIFIED ? `M kit${MK_NOTE}만 표시, T kit 확인 필요` : "MOD = M kit + T kit"}</div></div></div>
         <div class="chart" id="ovTrend"></div></div>
@@ -1468,6 +1470,134 @@
     });
   }
 
+  // ---------- V0.8 자동 인사이트 (Market Signals) ----------
+  // 숫자는 모두 이 화면과 같은 필터(S)·같은 agg()로 계산하고, 문장·임계값 판정은 src/insights.js(규칙 엔진)가 한다.
+  // 시장 신호는 제조사 선택과 무관(분모 유지). 선택 제조사의 M/S 신호는 기준 밖이어도 고정 표시.
+  const INS = window.EMI_INSIGHTS || null;
+  const SIG_METRICS = [["NI", "NI", () => [KIND.NI], "ni"], ["RM", "RM", () => [KIND.RM], "mod"], ["MOD_M", "M kit", () => [KIND.MOD_M], "mod"]];
+  const SIG_CAT = { market: "시장 증감", segment: "세그먼트 증감", region: "지역 증감", share: "제조사 M/S", share_segment: "세그먼트 내 M/S", quality: "데이터 품질", info: "참고" };
+  const SIG_ICON = { up: "▲", down: "▼", flat: "■", warn: "!", info: "i" };
+  function signalFacts() {
+    const p = period();
+    const nums = periodMonthNums(S.mode, S.month);
+    const inApi = (months) => !!months && API_ON && months.some((i) => i >= API_FROM);
+    const segIdx = HAS_SEG && S.bseg === null ? SEG_ORDER.filter((i) => i !== SEG_CHK) : [];
+    const regIdx = S.region === null ? DIMS.region.map((_, i) => i) : [];
+    const cautions = [];
+    const metrics = SIG_METRICS.map(([key, name, kindsF, page]) => {
+      const kinds = kindsF();
+      if (kinds.some((k) => k === undefined)) return null;
+      const cur = evSum(kinds, p.cur);
+      if (cur === null) return null;  // 이 기간에 월별 자료 없음 (예: M kit 2019-03 이전)
+      let partialCmp = false;
+      const provisional = key === "MOD_M" ? IAPI_ON && inApi(p.cur) : inApi(p.cur);
+      let caution = provisional ? (key === "MOD_M" ? `M kit ${API_RANGE}은 API 수집분이라 이후 승인될 검사가 더해질 수 있습니다(감소는 과소 집계일 수 있음).` : `${API_RANGE}은 설치정보 API 수집분으로 하반기 스냅샷 대조 후 바뀔 수 있습니다.`) : "";
+      if (key === "MOD_M" && META.event_coverage && META.event_coverage.MOD_M) {
+        const first = ymIndex[META.event_coverage.MOD_M[0]];
+        // 첫 달(2019-03)은 28일부터의 부분 월 → 비교 기간에 들어가면 증감·M/S 신호를 만들지 않는다
+        if ((p.cmp || []).includes(first)) { partialCmp = true;
+          cautions.push({ title: "M kit 부분 월 비교 제외", text: `M kit ${MONTHS[first]}은 ${MKIT_FROM}부터의 부분 월이라 이 월이 비교 기간에 들어간 M kit 증감·M/S 신호는 만들지 않았습니다.`, link: { page: "mod", patch: {} } }); }
+      }
+      const cmpM = partialCmp ? null : p.cmp;
+      const prev = evSum(kinds, cmpM);
+      const c2 = (g) => (g ? evBy(kinds, p.cur, g) : null), p2 = (g) => (cmpM ? evBy(kinds, cmpM, g) : null);
+      const sc = segIdx.length ? c2(["bseg"]) : null, sp = segIdx.length ? p2(["bseg"]) : null;
+      const rc = regIdx.length ? c2(["region"]) : null, rp = regIdx.length ? p2(["region"]) : null;
+      const mr = makerRows(kinds, Object.assign({}, p, { cmp: cmpM }));
+      const msc = segIdx.length ? c2(["bseg", "maker"]) : null, msp = segIdx.length ? p2(["bseg", "maker"]) : null;
+      const makerSeg = [];
+      if (msc) segIdx.forEach((b) => DIMS.maker.forEach((mn, m) => makerSeg.push({ seg: b, segName: DIMS.bseg[b], i: m, name: mn,
+        cur: msc.get(`${b}|${m}`) || 0, prev: msp ? msp.get(`${b}|${m}`) || 0 : null, segCur: sc ? sc.get(b) || 0 : null, segPrev: sp ? sp.get(b) || 0 : null,
+        link: { page: "competitor", patch: { bseg: b, maker: m } } })));
+      return { key, name, cur, prev, provisional, caution: caution.trim(), link: { page, patch: {} },
+        segments: segIdx.map((i) => ({ i, name: DIMS.bseg[i], cur: sc.get(i) || 0, prev: sp ? sp.get(i) || 0 : null, link: { page, patch: { bseg: i } } })),
+        regions: regIdx.map((i) => ({ i, name: DIMS.region[i], cur: rc.get(i) || 0, prev: rp ? rp.get(i) || 0 : null, link: { page, patch: { region: i } } })),
+        makers: mr.rows.map((r) => ({ i: r.idx, name: r.maker, cur: r.cur, prev: r.prev, link: { page: "competitor", patch: { maker: r.idx } } })),
+        makerSeg };
+    }).filter(Boolean);
+    // 데이터 품질: NI·RM 설치 기록 중 제조사 미상·세그먼트 확인 필요, 분류 불가 이벤트
+    const quality = [];
+    const IR = [KIND.NI, KIND.RM];
+    const nr = evSum(IR, p.cur), nrP = evSum(IR, p.cmp);
+    const unk = DIMS.maker.indexOf("미상");
+    if (nr !== null && unk >= 0 && S.maker === null) quality.push({ key: "maker_unknown", name: "제조사 미상 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { maker: unk }), den: nr,
+      prevNum: evSum(IR, p.cmp, { maker: unk }), prevDen: nrP, hint: "제조사 매핑표(config/manufacturer_mapping.csv) 확인 대상입니다.", link: { page: "competitor", patch: { maker: unk } } });
+    if (nr !== null && HAS_SEG && S.bseg === null && SEG_CHK >= 0) quality.push({ key: "segment_check", name: "세그먼트 확인 필요 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { bseg: SEG_CHK }), den: nr,
+      prevNum: evSum(IR, p.cmp, { bseg: SEG_CHK }), prevDen: nrP, hint: "정격속도·건물 주소·용도 결측 건입니다.", link: { page: "segment", patch: { bseg: SEG_CHK } } });
+    const bUnk = DIMS.btype.indexOf("미상");
+    if (nr !== null && bUnk >= 0 && S.btype === null) quality.push({ key: "btype_unknown", name: "건물용도 미상 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { btype: bUnk }), den: nr,
+      prevNum: evSum(IR, p.cmp, { btype: bUnk }), prevDen: nrP, hint: "건물용도 매핑표 확인 대상입니다.", link: { page: "ni", patch: { btype: bUnk } } });
+    if (KIND.UNCLASSIFIED !== undefined && nr !== null) {
+      const u = evSum([KIND.UNCLASSIFIED], p.cur), uP = evSum([KIND.UNCLASSIFIED], p.cmp);
+      if (u !== null) quality.push({ key: "unclassified", name: "시장 분류 불가 설치 기록", denName: "같은 기간 NI·RM·분류 불가", num: u, den: nr + u,
+        prevNum: uP, prevDen: uP === null || nrP === null ? null : nrP + uP, hint: "날짜·ID가 무효인 설치 기록으로 NI·RM 어디에도 넣지 않았습니다.", link: { page: "datamgmt", patch: {} } });
+    }
+    if (p.cur.length && p.cur.length < nums.length) cautions.push({ title: "일부 월만 있는 기간", text: `${p.label}: 선택한 기간 중 자료가 있는 달만 비교했습니다(${p.cmpLabel}도 같은 달).` });
+    if (inApi(p.cur)) cautions.push({ title: "API 수집분 포함 (잠정)", text: `${API_NOTE}. ${IAPI_ON ? IAPI_NOTE + "." : ""} 이 기간 신호는 잠정치입니다.`, link: { page: "datamgmt", patch: {} } });
+    if (S.maker !== null) cautions.push({ title: "제조사 선택", text: `제조사 선택(${DIMS.maker[S.maker]})은 시장 신호의 분모를 바꾸지 않습니다. 선택한 제조사의 M/S 신호는 기준 밖이어도 맨 위에 고정합니다.` });
+    if (!MC || !HAS_SEG) cautions.push({ title: "세그먼트 자료 없음", text: "이 데이터에는 건물용도 세그먼트 차원이 없어 세그먼트 신호를 만들지 않았습니다." });
+    return { period: { label: p.label, cmpLabel: p.cmpLabel, comparable: !!p.cmp, partial: p.cur.length < nums.length, cautions },
+      metrics, quality, focusMaker: focusMaker(), selectedMaker: S.maker };
+  }
+  function computeSignals() {
+    if (!INS) return null;
+    return INS.buildSignals(signalFacts(), META.insight_rules || null);
+  }
+  const sigGo = (link) => (link ? ` data-go='${esc(JSON.stringify(link)).replace(/'/g, "&#39;")}'` : "");
+  function signalItem(s, compact) {
+    return `<li class="sig sig-${s.dir}${s.flagged ? "" : " muted"}">
+      <span class="sig-ico" aria-hidden="true">${SIG_ICON[s.dir] || "·"}</span>
+      <div class="sig-body"><div class="sig-title"><span class="sig-cat">${esc(SIG_CAT[s.cat] || s.cat)}</span>${esc(s.title)}${s.pinned ? ' <span class="sig-pin">선택 제조사</span>' : ""}${s.provisional ? ` <span class="sig-prov" title="${esc(s.caution || "API 수집분이 포함된 기간 · 추후 변경 가능")}">잠정</span>` : ""}</div>
+        <div class="sig-text">${esc(s.text)}</div>${s.caution && !s.provisional && !compact ? `<div class="sig-caution">${esc(s.caution)}</div>` : ""}</div>
+      ${s.link ? `<button class="btn sig-go"${sigGo(s.link)}>근거 보기</button>` : ""}</li>`;
+  }
+  const sigVal = (s) => (s.cur === null || s.cur === undefined ? "" : s.unit === "%p" || s.cat === "quality" ? (s.cur * 100).toFixed(2) : s.cur);
+  const sigPrev = (s) => (s.prev === null || s.prev === undefined ? "" : s.unit === "%p" || s.cat === "quality" ? (s.prev * 100).toFixed(2) : s.prev);
+  function signalsCard(res, limit) {
+    if (!res) return `<div class="card span-12"><h2>Market Signals</h2><div class="empty">규칙 엔진(insights.js)이 없습니다.</div></div>`;
+    const top = INS.pickTop(res.signals, limit);
+    return `<div class="card span-12" id="ovSignals"><div class="card-head"><div><h2>Market Signals · 자동 인사이트 ${demoTag}</h2>
+      <div class="desc">${esc(period().label)} vs ${esc(period().cmpLabel)} · 규칙 기반(유료 AI 미사용) · 기준을 넘은 신호 ${res.summary.total}건 중 ${top.length}건(시장 전체 우선, 구분별 번갈아) · 성장 ${res.summary.up} · 감소 ${res.summary.down} · 품질 경고 ${res.summary.warn}</div></div>
+      <div class="tools"><button class="btn"${sigGo({ page: "signals", patch: {} })}>전체 보기</button></div></div>
+      ${top.length ? `<ul class="sig-list two">${top.map((s) => signalItem(s, true)).join("")}</ul>` : `<div class="note">기준을 넘은 변화가 없습니다. 전체 보기에서 보합·참고 항목을 볼 수 있습니다.</div>`}</div>`;
+  }
+  function pageSignals(el) {
+    const res = computeSignals();
+    if (!res) { el.innerHTML = signalsCard(null); return; }
+    const p = period(); const R = res.rules;
+    const flagged = res.signals.filter((s) => s.flagged), rest = res.signals.filter((s) => !s.flagged);
+    const groups = ["market", "segment", "region", "share", "share_segment", "quality"].map((c) => [c, flagged.filter((s) => s.cat === c)]).filter(([, a]) => a.length);
+    const RULE_ROWS = [
+      { k: "시장 전체 (NI·RM·M kit)", v: `|증감률| ≥ ${R.market.growth_pct}% · 비교 기간 ${fmtN(R.market.min_base)}대 이상` },
+      { k: "세그먼트 (APT·APT外·STO)", v: `|증감률| ≥ ${R.segment.growth_pct}% · 비교 기간 ${fmtN(R.segment.min_base)}대 이상 · 증감 대수 큰 순 ${R.segment.top}건/지표` },
+      { k: "지역 (시도)", v: `|증감률| ≥ ${R.region.growth_pct}% · 비교 기간 ${fmtN(R.region.min_base)}대 이상 · 증감 대수 큰 순 ${R.region.top}건/지표` },
+      { k: "제조사 M/S (시장 전체)", v: `|M/S 증감| ≥ ${R.share.pp}%p · 두 기간 시장 ${fmtN(R.share.min_market)}대 이상 · 큰 순 ${R.share.top}건/지표 · ${R.exclude_makers.join("·")} 제외(분모에는 포함)` },
+      { k: "제조사 M/S (세그먼트 안)", v: `|M/S 증감| ≥ ${R.share_segment.pp}%p · 두 기간 세그먼트 시장 ${fmtN(R.share_segment.min_market)}대 이상 · 큰 순 ${R.share_segment.top}건/지표` },
+      { k: "데이터 품질", v: `비중 ≥ ${R.quality.share_pct}% (분류 불가 ≥ ${R.quality.unclassified_pct}%) 또는 비교 기간보다 ${R.quality.rise_pp}%p 이상 상승` },
+    ];
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi("기준을 넘은 신호", fmtN(res.summary.total), "건", `${esc(p.label)} vs ${esc(p.cmpLabel)}`)}
+        ${kpi("성장 신호", `<span class="up">${fmtN(res.summary.up)}</span>`, "건", "증가·M/S 상승")}
+        ${kpi("감소 신호", `<span class="down">${fmtN(res.summary.down)}</span>`, "건", "감소·M/S 하락")}
+        ${kpi("데이터 품질 경고", fmtN(res.summary.warn), "건", "미상·확인 필요·분류 불가 비중")}
+        ${kpi("기준 미달로 보류", fmtN(res.suppressed.small_base), "건", "비교 기간 표본이 기준 미만")}
+      </div>
+      ${groups.length ? groups.map(([c, a]) => `<div class="card span-${c === "quality" ? 12 : 6}"><h2>${esc(SIG_CAT[c])} ${demoTag}</h2><ul class="sig-list" id="sig-${c}">${a.map((s) => signalItem(s)).join("")}</ul></div>`).join("")
+        : `<div class="card span-12"><div class="empty"><div class="big">기준을 넘은 변화가 없습니다</div>기간·비교 기준이나 필터를 바꿔 보세요.</div></div>`}
+      <div class="card span-7"><h2>보합 · 참고</h2><div class="desc">기준 안의 변화, 표본 부족, 선택 제조사 고정 항목, 비교 주의 사항</div>
+        ${rest.length ? `<ul class="sig-list" id="sig-rest">${rest.map((s) => signalItem(s)).join("")}</ul>` : `<div class="note">없음</div>`}</div>
+      <div class="card span-5"><h2>판정 규칙 (초안)</h2><div class="desc">규칙 ${esc(R.version)} · GPT 합의 전 기본값 · 숫자는 이 화면 필터와 같은 집계</div>
+        ${tableHtml("tSigRules", [{ key: "k", label: "신호", left: true }, { key: "v", label: "기준", left: true, fmt: (v) => `<span style="white-space:normal;display:inline-block;max-width:320px">${esc(v)}</span>` }], RULE_ROWS)}
+        <div class="note">증감률 = 당기 ÷ ${esc(p.cmpLabel)} − 1 · M/S 분모 = 같은 필터의 시장 전체(제조사 선택과 무관, 기타·미상 포함) · M kit 제조사 = 설치 제조사 · 기준일 스냅샷 지표(운행·잠재·Service)는 스냅샷이 1개라 변화 신호에 넣지 않음</div></div>`;
+    CSV = { name: "market_signals", title: `Market Signals (규칙 ${R.version})`, rows: res.signals,
+      cols: [{ label: "구분", csv: (s) => SIG_CAT[s.cat] || s.cat }, { label: "방향", csv: (s) => ({ up: "성장", down: "감소", flat: "보합", warn: "경고", info: "참고" }[s.dir]) },
+        { label: "기준 초과", csv: (s) => (s.flagged ? "Y" : "N") }, { label: "제목", key: "title" }, { label: "문장", key: "text" },
+        { label: "당기(대 또는 %)", csv: sigVal }, { label: `${p.cmpLabel}(대 또는 %)`, csv: sigPrev },
+        { label: "증감(% 또는 %p)", csv: (s) => (s.delta === null || s.delta === undefined || Number.isNaN(s.delta) ? "" : (s.delta * 100).toFixed(2)) },
+        { label: "주의", csv: (s) => s.caution || "" }] };
+  }
+
   // ---------- 페이지: Data Explorer (미연동) ----------
   const PLANNED_COLUMNS = [
     ["승강기고유번호", "문자형, 선행 0 보존 (0으로 시작 159,654행)"], ["승강기상태", "운행중·휴지·폐지"],
@@ -1566,7 +1696,7 @@
 
   // ---------- 렌더링 ----------
   const RENDER = { overview: pageOverview, ni: pageNi, mod: pageMod, service: pageService, competitor: pageCompetitor,
-    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: (el) => pageSoon(el, "regional") };
+    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: (el) => pageSoon(el, "regional"), signals: pageSignals };
 
   function render() {
     charts.splice(0).forEach((c) => c.dispose());
@@ -1600,12 +1730,13 @@
     setState({ [k]: val });
   });
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
+    const t = e.target.closest("[data-go],[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
     if (!t) return;
     if (t.matches("nav a")) { e.preventDefault(); location.hash = t.dataset.page; document.getElementById("sidebar").classList.remove("open"); return; }
     if (t.id === "menuToggle") { document.getElementById("sidebar").classList.toggle("open"); return; }
     if (t.id === "btnReset") { const page = S.page; S = Object.assign({}, DEFAULT, { page }); local.sort = {}; render(); return; }
     if (t.id === "btnCsv") { downloadCsv(null); return; }
+    if (t.dataset.go) { const g = JSON.parse(t.dataset.go); setState(Object.assign({ page: g.page }, g.patch || {})); if (location.hash.slice(1) !== g.page) location.hash = g.page; window.scrollTo(0, 0); return; }
     if (t.dataset.clear) { setState({ [t.dataset.clear]: null }); return; }
     if (t.dataset.spec) { local.niSpec = t.dataset.spec; render(); return; }
     if (t.dataset.niyear) { local.niYear = t.dataset.niyear; render(); return; }
@@ -1632,5 +1763,5 @@
   if (RENDER[initial]) S.page = initial;
   render();
   // 검수용 노출 (화면 동작에는 사용하지 않음)
-  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; } };
+  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; }, signals: computeSignals, signalFacts };
 })();

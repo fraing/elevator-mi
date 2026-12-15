@@ -26,6 +26,7 @@ def main():
         ("/*__CSS__*/", read("src", "style.css")),
         ("/*__ECHARTS__*/", read("vendor", "echarts.min.js").replace("</script", "<\\/script")),
         ("/*__DATA__*/", data_js),
+        ("/*__INSIGHTS__*/", read("src", "insights.js")),
         ("/*__APP__*/", read("src", "app.js")),
     ]:
         assert html.count(marker) == 1, marker

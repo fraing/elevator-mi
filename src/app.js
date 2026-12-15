@@ -1,4 +1,4 @@
-/* Elevator Market Intelligence · V0.8 (LIVE: NI·RM·M kit 2018~ 월별 + 규칙 기반 Market Signals / DEMO 겸용)
+/* Elevator Market Intelligence · V0.9 (LIVE: NI·RM·M kit 2018~ 월별 + 규칙 기반 Market Signals + Regional 시도 지도 / DEMO 겸용)
  * 모든 KPI·차트·표·CSV는 아래 agg()가 같은 필터 상태(S)로 계산한 결과만 사용한다.
  * 데이터 형식은 docs/DATA_CONTRACT.md 참조.
  */
@@ -303,7 +303,7 @@
     ["service", "Service Market", "유지관리 시장 (기준일 스냅샷)"],
     ["competitor", "Competitor Analysis", "제조사별 점유율과 세그먼트 강점"],
     ["segment", "Segment Analysis", "APT · APT外 · STO 세그먼트와 STO 조건 분석"].concat(HAS_SEG ? [] : ["soon"]),
-    ["regional", "Regional Analysis", "시도·시군구 분포", "soon"],
+    ["regional", "Regional Analysis", "시도 지도·순위표 · 세그먼트별 제조사 구성"].concat(META.region_standard && window.EMI_GEO ? [] : ["soon"]),
     ["explorer", "Data Explorer", "원천·정제 데이터 조회"],
     ["datamgmt", "Data Management", "출처·기준일·품질 상태"],
   ];
@@ -326,9 +326,9 @@
       ? `<b>DEMO</b> · 화면의 수치는 모두 가상 값입니다. 실제 시장 실적이나 공단 공식 통계가 아니며, 실제 데이터는 아직 연결되지 않았습니다. (DEMO 기준월 ${META.reference_month})`
       : "";
     document.getElementById("demoBanner").style.display = IS_DEMO ? "" : "none";
-    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.8 실데이터 · 자동 인사이트 · 설치 API ${MONTHS[API_FROM]}~` : "V0.8 실데이터 · 자동 인사이트");
+    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.9 실데이터 · 지역 지도 · 설치 API ${MONTHS[API_FROM]}~` : "V0.9 실데이터 · 지역 지도");
     const src = document.getElementById("dataSrc"); if (src) src.textContent = IS_DEMO ? "데이터: 가상 DEMO" : `데이터: 공공데이터포털 · 기준일 ${META.data_as_of}`;
-    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.8"}`;
+    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.9"}`;
   }
 
   function opt(v, label, cur) { return `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${esc(label)}</option>`; }
@@ -1622,6 +1622,386 @@
         { label: "잠정·보류 사유", csv: (s) => (s.held ? s.text : s.caution || "") }] };
   }
 
+  // ---------- 페이지: Regional Analysis (V0.9 · 시도 단계구분도 + 순위표 + 호버 세그먼트 제조사 구성 + 클릭 상세 팝업) ----------
+  // 정의서 docs/V0.9_REGIONAL_SPEC.md. 숫자는 다른 화면과 같은 metricAgg·baseFlt·potFlt·evSum·evBy로 계산하고, 시도만 표준 교차표(metadata.region_standard)로 묶는다.
+  // 지도·순위표는 전역 시도 선택과 무관하게 모든 시도를 보여 준다(선택 시도는 강조). 다른 필터(세그먼트 포함)는 그대로 적용.
+  const RSTD = META.region_standard || null;
+  const GEO = window.EMI_GEO || null;
+  const HAS_MAP = !!(RSTD && GEO && typeof echarts !== "undefined" && echarts.registerMap);
+  if (HAS_MAP) echarts.registerMap("KR_SIDO", GEO);
+  const RG = HAS_MAP ? RSTD.regions.map((r, k) => Object.assign({}, r, { ord: k })) : [];
+  const RG_OF_IDX = {};
+  RG.forEach((r, k) => r.src_idx.forEach((i) => (RG_OF_IDX[i] = k)));
+  const RG_KEY = Object.fromEntries(RG.map((r, k) => [r.key, k]));
+  const RG_UNMAPPED = HAS_MAP ? RSTD.unmapped_label : "시도 확인 필요";
+  const RG_MIN = 300;  // 시도·세그먼트별 제조사/Service 비율 표시 최소 분모 (정의서 3절)
+  const ALLRG = { region: null };
+  const RG_METRICS = [["run", "운행 대수"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"], ["OLD", "노후 비중 15년+"], ["POT", "공통 잠재 15~23년"], ["MS", "선택 제조사 점유율"]];
+  const RG_BASIS = [["run", "운행"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]];
+  const RG_PAL = ["#E1F1EF", "#B3DBD5", "#6FBCB1", "#007D75", "#123C3A"];
+  const RG_ZERO = "#F7F9FA", RG_GRAY = "#D5DCE2";
+  // 경기 무게중심이 서울 위에 떨어져 이름이 겹친다 → 경기 이름만 남동쪽으로 옮긴다 (픽셀)
+  const RG_LABEL_OFFSET = { "경기": [22, 38], "인천": [-14, 0] };
+  // 고정 구간 (아래 경계 포함·위 경계 제외). 실적은 대/제공월(월평균), 비율은 0 초과부터
+  const RG_BINS = {
+    run: { th: [1, 10000, 30000, 60000, 120000], lab: ["1~9,999", "10,000~29,999", "30,000~59,999", "60,000~119,999", "120,000 이상"], unit: "대" },
+    POT: { th: [1, 1000, 5000, 10000, 20000], lab: ["1~999", "1,000~4,999", "5,000~9,999", "10,000~19,999", "20,000 이상"], unit: "대" },
+    ev: { th: [0, 100, 250, 500, 1000], lab: ["0 초과~100 미만", "100~249", "250~499", "500~999", "1,000 이상"], unit: "대/제공월" },
+    pct: { th: [0, 0.10, 0.20, 0.35, 0.50], lab: ["10% 미만", "10~20% 미만", "20~35% 미만", "35~50% 미만", "50% 이상"], unit: "" },
+  };
+  const rgBinsOf = (m) => (m === "run" ? RG_BINS.run : m === "POT" ? RG_BINS.POT : ["NI", "RM", "MOD_M"].includes(m) ? RG_BINS.ev : RG_BINS.pct);
+  function rgColor(m, v) {
+    if (v === null || v === undefined || Number.isNaN(v)) return RG_GRAY;
+    if (v === 0) return RG_ZERO;
+    const th = rgBinsOf(m).th; let k = -1;
+    th.forEach((t, i) => { if (i === 0 ? v > 0 && v >= t : v >= t) k = i; });
+    return k < 0 ? RG_PAL[0] : RG_PAL[k];
+  }
+  const rgDark = (c) => c === RG_PAL[3] || c === RG_PAL[4];
+  function rgShade(hex) {  // 호버: 밝은 칸은 어둡게, 어두운 칸은 밝게 (명도 변화)
+    const n = parseInt(hex.slice(1), 16); const rgb = [n >> 16, (n >> 8) & 255, n & 255];
+    const lum = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000;
+    const f = lum > 140 ? (x) => Math.round(x * 0.78) : (x) => Math.round(x + (255 - x) * 0.3);
+    return "#" + rgb.map((x) => f(x).toString(16).padStart(2, "0")).join("");
+  }
+  const mkShort = (n) => String(n).replace(/\(주\)|\(유\)|주식회사/g, "").replace(/엘리베이터코리아|엘리베이터/g, "").trim() || n;
+  // 원본 region 인덱스별 Map → 표준 시도 배열 + 시도 확인 필요
+  function rgFold(m) {
+    if (m === null || m === undefined) return null;
+    const arr = RG.map(() => 0); let unk = 0;
+    m.forEach((v, i) => { const k = RG_OF_IDX[+i]; if (k === undefined) unk += v; else arr[k] += v; });
+    return { arr, unk, total: arr.reduce((a, b) => a + b, 0) + unk };
+  }
+  // 한 표준 시도에 원본 인덱스가 여럿이면 값을 합친다 (숫자 또는 Map). 하나라도 null(기간 자료 없음)이면 null
+  function rgSum(k, f) {
+    let out = 0, isMap = false, isNull = false;
+    RG[k].src_idx.forEach((i) => {
+      const v = f({ region: i });
+      if (v === null || v === undefined) { isNull = true; return; }
+      if (v instanceof Map) { if (!isMap) { out = new Map(); isMap = true; } v.forEach((n, key) => out.set(key, (out.get(key) || 0) + n)); }
+      else out += v;
+    });
+    return isNull ? null : out;
+  }
+  const AGE_DIM = HAS_CYCLE ? "cycle_age" : "age";
+  const OLD_IDX = ["15~17년", "18~20년", "21~23년", "24년 이상"].map((x) => DIMS[AGE_DIM].indexOf(x));
+  const AGE_UNK = DIMS[AGE_DIM].indexOf("미상");
+  const inApiM = (kind, months) => !!months && (kind === "MOD_M" ? IAPI_ON : API_ON) && months.some((i) => i >= API_FROM);
+  const MK_FIRST = META.event_coverage && META.event_coverage.MOD_M ? ymIndex[META.event_coverage.MOD_M[0]] : undefined;
+
+  function rgCompute(p) {
+    const fm = focusMaker();
+    const ev = (m) => rgFold(metricAgg(m, ["region"], ALLRG, p.cur));
+    const d = { run: rgFold(metricAgg("run", ["region"], ALLRG)), NI: ev("NI"), RM: ev("RM"), MOD_M: ev("MOD_M"),
+      POT: MC ? rgFold(metricAgg("POT", ["region"], ALLRG)) : null, fm };
+    // 노후 비중 = 현 설치 주기 만 15년+ ÷ 연차 확인 가능한 운행 (연차 미상은 따로)
+    const old = { num: RG.map(() => 0), den: RG.map(() => 0), unk: RG.map(() => 0), xNum: 0, xDen: 0, xUnk: 0 };
+    agg(BASE, { flt: baseFlt(ALLRG), group: ["region", AGE_DIM] }).forEach((v, key) => {
+      const [r, a] = key.split("|").map(Number); const k = RG_OF_IDX[r];
+      if (a === AGE_UNK) { if (k === undefined) old.xUnk += v; else old.unk[k] += v; return; }
+      const o = OLD_IDX.includes(a) ? v : 0;
+      if (k === undefined) { old.xDen += v; old.xNum += o; } else { old.den[k] += v; old.num[k] += o; }
+    });
+    d.OLD = old;
+    // 선택 제조사 점유율: 분자 = 선택 제조사, 분모 = 같은 시도·지표·기간·필터 전체(기타·미상 포함)
+    const b = local.rgBasis || "run";
+    const tot = d[b];
+    const num = rgFold(metricAgg(b, ["region"], { region: null, maker: fm }, p.cur));
+    d.MS = tot && num ? { num: num.arr, den: tot.arr, xNum: num.unk, xDen: tot.unk, basis: b } : null;
+    // 툴팁 구성 기준: 지도 지표가 운행·NI·RM·M kit면 그 지표, 선택 제조사 점유율이면 그 기준, 노후·잠재는 운행
+    const m = local.rgMetric || "run";
+    d.tipBasis = ["run", "NI", "RM", "MOD_M"].includes(m) ? m : m === "MS" ? b : "run";
+    const tm = metricAgg(d.tipBasis, ["region", "bseg", "maker"], { region: null, bseg: null }, p.cur);
+    d.tip = RG.map(() => new Map());
+    if (tm) tm.forEach((v, key) => { const [r, s, mk] = key.split("|"); const k = RG_OF_IDX[+r]; if (k === undefined) return;
+      const t = d.tip[k]; t.set(`${s}|${mk}`, (t.get(`${s}|${mk}`) || 0) + v); t.set(`${s}|T`, (t.get(`${s}|T`) || 0) + v); });
+    d.tipNull = tm === null;
+    return d;
+  }
+  // 지도 지표의 시도 값: {v: 색칠 값, n: 표시 수(대수 또는 비율), num, den, st: ok|zero|na|held}
+  function rgVal(d, m, k, p) {
+    if (["run", "POT"].includes(m)) {
+      if (!d[m]) return { v: null, n: null, st: "na" };
+      const n = k === null ? d[m].unk : d[m].arr[k]; return { v: n, n, st: n ? "ok" : "zero" };
+    }
+    if (["NI", "RM", "MOD_M"].includes(m)) {
+      if (!d[m]) return { v: null, n: null, st: "na" };
+      const n = k === null ? d[m].unk : d[m].arr[k]; return { v: n / p.cur.length, n, st: n ? "ok" : "zero" };
+    }
+    if (m === "OLD") {
+      const num = k === null ? d.OLD.xNum : d.OLD.num[k], den = k === null ? d.OLD.xDen : d.OLD.den[k], unk = k === null ? d.OLD.xUnk : d.OLD.unk[k];
+      if (!den) return { v: null, n: null, num, den, unk, st: "calc" };
+      return { v: num / den, n: num / den, num, den, unk, st: num ? "ok" : "zero" };
+    }
+    if (!d.MS) return { v: null, n: null, st: "na" };
+    const num = k === null ? d.MS.xNum : d.MS.num[k], den = k === null ? d.MS.xDen : d.MS.den[k];
+    if (!den) return { v: null, n: null, num, den, st: "calc" };
+    if (den < RG_MIN) return { v: null, n: null, num, den, st: "held" };
+    return { v: num / den, n: num / den, num, den, st: num ? "ok" : "zero" };
+  }
+  const RG_ST = { na: "자료 미제공", calc: "계산 불가 (분모 0)", held: `표본 ${RG_MIN}대 미만 · 비율 보류` };
+  function rgFmt(m, x) {
+    if (x.st === "na") return NA;
+    if (x.st === "calc") return CALC_NA("분모가 0");
+    if (x.st === "held") return `<span class="calc-na" title="${RG_ST.held}">보류</span>`;
+    return ["OLD", "MS"].includes(m) ? fmtPct(x.n) : fmtNU(x.n, "대");
+  }
+  const rgFmtTxt = (m, x) => (x.st in RG_ST ? RG_ST[x.st] : ["OLD", "MS"].includes(m) ? fmtPctTxt(x.n) : Number(x.n).toLocaleString("ko-KR") + "대");
+  const rgMetricLabel = (m, d) => (m === "MS" ? `${DIMS.maker[d.fm]} 점유율 · ${RG_BASIS.find((x) => x[0] === (local.rgBasis || "run"))[1]} 기준` : RG_METRICS.find((x) => x[0] === m)[1]);
+  function rgBasisText(m, p) {
+    if (m === "run") return `기준일 ${META.data_as_of || ""} 운행중`;
+    if (m === "POT") return `기준일 ${META.data_as_of || ""} · ${POT_SCOPE} · 적격 수시 미관측 15~23년`;
+    if (m === "OLD") return `기준일 운행중 · ${HAS_CYCLE ? "현 설치 주기(NI 최초설치일·RM 교체 설치일)" : "설치"} 기준 만 15년 이상 ÷ 연차 확인 가능 대수`;
+    const b = m === "MS" ? local.rgBasis || "run" : m;
+    if (b === "run") return `기준일 ${META.data_as_of || ""} 운행중 · 분모 = 시도 운행 전체`;
+    return `${p.label} · 제공 ${p.cur.length}개월${m === "MS" ? " · 분모 = 시도 전체" : ""}`;
+  }
+  const rgProv = (m, p) => { const b = m === "MS" ? local.rgBasis || "run" : m; return ["NI", "RM", "MOD_M"].includes(b) && inApiM(b, p.cur); };
+
+  // 툴팁: 세그먼트(APT·APT外·STO) 각 행 = 그 세그먼트 안 제조사 구성(Top 8 + 기타 + 미상). 세그먼트 선택은 강조만
+  function rgSegMix(k, d) {
+    const t = d.tip[k];
+    const segs = SEG_ORDER.filter((b) => b !== SEG_CHK);
+    const rows = segs.map((b) => {
+      const tot = t.get(`${b}|T`) || 0;
+      const mk = DIMS.maker.map((n, i) => ({ n, i, v: t.get(`${b}|${i}`) || 0 }));
+      let body;
+      if (d.tipNull) body = '<span class="na">자료 미제공</span>';
+      else if (!tot) body = '<span class="na">0대</span>';
+      else if (tot < RG_MIN) body = `<span class="calc-na">표본 ${RG_MIN}대 미만 · 비율 보류</span>`;
+      else {
+        const top = mk.filter((x) => x.v).sort((a, b2) => b2.v - a.v);
+        const sel = S.maker !== null ? mk[S.maker] : null;
+        const names = top.slice(0, 3); if (sel && !names.includes(sel)) names.push(sel);
+        body = `<div class="rg-bar">${mk.filter((x) => x.v).map((x) => `<span style="width:${(x.v / tot) * 100}%;background:${mkColor(x.n)};${S.maker !== null && S.maker !== x.i ? "opacity:.35" : ""}"></span>`).join("")}</div>` +
+          `<div class="rg-mk">${names.map((x) => `<span class="${S.maker === x.i ? "sel" : ""}"><i style="background:${mkColor(x.n)}"></i>${esc(mkShort(x.n))} ${((x.v / tot) * 100).toFixed(1)}%</span>`).join("")}</div>`;
+      }
+      return `<div class="rg-seg ${S.bseg === b ? "focus" : ""}"><div class="rg-seg-h"><b>${esc(DIMS.bseg[b])}</b><span>${d.tipNull ? "—" : fmtNU(tot, "대")}</span></div>${body}</div>`;
+    }).join("");
+    const chk = SEG_CHK >= 0 ? t.get(`${SEG_CHK}|T`) || 0 : 0;
+    return rows + (SEG_CHK >= 0 && !d.tipNull ? `<div class="rg-tip-foot">세그먼트 확인 필요 ${fmtN(chk)}대 (시도 합계에는 포함)</div>` : "");
+  }
+  function rgTip(k, d, m, p) {
+    const r = RG[k], x = rgVal(d, m, k, p);
+    const basisName = RG_BASIS.find((z) => z[0] === d.tipBasis)[1];
+    const extra = m === "OLD" && x.den !== undefined ? ` · ${fmtN(x.num)}/${fmtN(x.den)}대 · 연차 미상 ${fmtN(x.unk)}` :
+      m === "MS" && x.den !== undefined ? ` · ${fmtN(x.num)}/${fmtN(x.den)}대` : ["NI", "RM", "MOD_M"].includes(m) && x.st !== "na" ? ` · 월평균 ${(x.v).toFixed(1)}대` : "";
+    return `<div class="rg-tip"><div class="rg-tip-h"><b>${esc(r.name)}</b>${rgProv(m, p) ? ' <span class="sig-prov">잠정</span>' : ""}</div>
+      <div class="rg-tip-v">${esc(rgMetricLabel(m, d))} <b>${rgFmtTxt(m, x)}</b>${extra}</div>
+      <div class="rg-tip-b">${esc(rgBasisText(m, p))}</div>
+      <div class="rg-tip-s">세그먼트별 ${basisName} 제조사 구성${["OLD", "POT"].includes(m) ? " (운행 제조사 구성)" : ""} · 분모 = 그 세그먼트 전체(기타·미상 포함)</div>
+      ${rgSegMix(k, d)}<div class="rg-tip-foot">클릭하면 ${esc(r.key)} 상세</div></div>`;
+  }
+
+  function pageRegional(el) {
+    if (!HAS_MAP) { pageSoon(el, "regional"); return; }
+    const p = period();
+    const m = local.rgMetric || "run";
+    const d = rgCompute(p);
+    const vals = RG.map((_, k) => rgVal(d, m, k, p));
+    const unk = rgVal(d, m, null, p);
+    const bins = rgBinsOf(m);
+    const order = RG.map((_, k) => k).sort((a, b) => {
+      const x = vals[a].v, y = vals[b].v; const nx = x === null || x === undefined || Number.isNaN(x), ny = y === null || y === undefined || Number.isNaN(y);
+      if (nx !== ny) return nx ? 1 : -1; if (!nx && y !== x) return y - x; return a - b; });
+    const rank = {}; order.forEach((k, i) => (rank[k] = vals[k].v === null || vals[k].v === undefined ? null : i + 1));
+    const isCount = ["run", "NI", "RM", "MOD_M", "POT"].includes(m);
+    const natCount = isCount && d[m] ? d[m].total : null;
+    const natDirect = isCount ? metricAgg(m, [], ALLRG, p.cur) : null;
+    const selK = S.region !== null ? RG_OF_IDX[S.region] : undefined;
+    const prov = rgProv(m, p);
+    const held = vals.filter((x) => x.st === "held").length;
+    const topK = order[0];
+    const unkCounts = [["운행", d.run], ["NI", d.NI], ["RM", d.RM], ["M kit", d.MOD_M], ["공통 잠재", d.POT]].map(([l, x]) => `${l} ${x ? fmtN(x.unk) : "—"}`).join(" · ");
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi("지도 지표", `<span style="font-size:${m === "MS" ? 16 : 20}px">${esc(rgMetricLabel(m, d))}</span>`, "", esc(rgBasisText(m, p)))}
+        ${kpi(isCount ? "전국 합계" : "전국 값", isCount ? fmtN(natCount) : rgFmt(m, rgValNat(d, m)), isCount ? "대" : "", `${RG.length}개 시도 + ${esc(RG_UNMAPPED)}${["NI", "RM", "MOD_M"].includes(m) ? ` · 제공 ${p.cur.length}개월` : ""}`)}
+        ${kpi("1위 시도", topK !== undefined && rank[topK] ? esc(RG[topK].key) : NA, "", topK !== undefined && rank[topK] ? rgFmt(m, vals[topK]) : "")}
+        ${kpi(esc(RG_UNMAPPED), fmtN(isCount ? (d[m] ? d[m].unk : null) : unk.den ?? null), "대", `지도 밖 · 전국 분모에 포함 · ${esc((RSTD.unmapped_labels || []).join(", ") || "원본 라벨 없음")}`)}
+        ${m === "MS" ? kpi("비율 보류 시도", fmtN(held), "곳", `분모 ${RG_MIN}대 미만`) : ""}
+      </div>
+      <div class="card span-7"><div class="card-head"><div><h2>시도별 ${esc(rgMetricLabel(m, d))} ${demoTag}${prov ? ' <span class="sig-prov" title="당기에 API 수집 월 포함 · 추후 변경 가능">잠정</span>' : ""}</h2>
+        <div class="desc">${esc(rgBasisText(m, p))} · 마우스를 올리면 세그먼트별 제조사 구성, 누르면 시도 상세 · ${HAS_SEG && S.bseg !== null ? `세그먼트 필터(${esc(DIMS.bseg[S.bseg])}) 적용` : "세그먼트 전체"}${S.region !== null ? ` · 전역 시도 선택(${esc(DIMS.region[S.region])})은 강조만` : ""}</div></div>
+        <div class="tools">${S.region !== null && selK !== undefined ? `<button class="btn" data-rg="${selK}">선택 시도 상세</button>` : ""}</div></div>
+        <div class="seg rg-metrics">${RG_METRICS.map(([k, l]) => `<button data-local="rgMetric|${k}" class="${m === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        ${m === "MS" ? `<div class="seg rg-metrics">${RG_BASIS.map(([k, l]) => `<button data-local="rgBasis|${k}" class="${(local.rgBasis || "run") === k ? "on" : ""}">${l} 기준</button>`).join("")}</div>
+          <div class="note" style="margin-top:4px">${S.maker === null ? `제조사 필터가 비어 있어 기본 강조 제조사(${esc(DIMS.maker[d.fm])})를 보여 줍니다. 다른 제조사는 상단 '제조사·업체'에서 고르세요.` : `선택 제조사 ${esc(DIMS.maker[d.fm])}`}</div>` : ""}
+        <div class="chart rg-map" id="rgMap" role="img" aria-label="시도별 ${esc(rgMetricLabel(m, d))} 지도"></div>
+        <div class="rg-legend">${bins.lab.map((l, i) => `<span><i style="background:${RG_PAL[i]}"></i>${l}${i === 0 && bins.unit ? "" : ""}</span>`).join("")}
+          <span><i style="background:${RG_ZERO};border:1px solid #D5DCE2"></i>0</span><span><i style="background:${RG_GRAY}"></i>${m === "MS" ? `미제공·계산 불가·${RG_MIN}대 미만 보류` : m === "OLD" ? "계산 불가" : "자료 미제공"}</span>
+          ${bins.unit ? `<span class="u">단위 ${bins.unit}</span>` : ""}</div>
+        <div class="note" id="rgCheck"></div>
+        <div class="note">경계: Natural Earth 1:10m Admin 1 (Public Domain, <a href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noopener">이용 조건</a>) · 2026-12 고정 사본 · 좌표 약 100m 단순화 · 전남광주는 광주·전남 경계를 합친 통합특별시(2026-07-01 출범) · 시도명은 현행 명칭으로 매핑 · 통계 시각화용이며 최신 고시 경계와 차이가 있을 수 있음</div></div>
+      <div class="card span-5"><div class="card-head"><div><h2>시도 순위</h2><div class="desc">지도와 같은 값 · 내림차순, 동률은 시도 코드 순, 미제공은 마지막 · 행을 누르거나 Enter로 상세</div></div>
+        <div class="tools"><button class="btn" id="rgCsvBtn" data-dl="rgAll">전 지표 CSV</button></div></div>
+        <div class="table-wrap"><table class="data rg-rank" id="tRg"><thead><tr><th>순위</th><th class="l">시도</th><th>${esc(RG_METRICS.find((x) => x[0] === m)[1])}</th><th>${isCount ? "전국 비중" : "분자 / 분모"}</th></tr></thead><tbody>
+        ${order.map((k) => `<tr class="clickable ${selK === k ? "focus" : ""}" data-rg="${k}" tabindex="0" aria-label="${esc(RG[k].name)} 상세 열기"><td>${rank[k] || "—"}</td><td class="l"><span class="swatch" style="background:${rgColor(m, vals[k].v)};border:1px solid #D5DCE2"></span>${esc(RG[k].key)}</td><td>${rgFmt(m, vals[k])}</td>
+          <td>${isCount ? fmtPct(share(vals[k].n, natCount)) : vals[k].den !== undefined ? `${fmtN(vals[k].num)} / ${fmtN(vals[k].den)}` : NA}</td></tr>`).join("")}
+        <tr class="total"><td></td><td class="l">${esc(RG_UNMAPPED)}</td><td>${isCount ? fmtN(unk.n) : unk.den !== undefined ? fmtN(unk.den) + "대" : NA}</td><td>${isCount ? fmtPct(share(unk.n, natCount)) : ""}</td></tr>
+        </tbody></table></div>
+        ${["NI", "RM", "MOD_M"].includes(m) ? `<div class="note">색 구간은 월평균(대/제공월), 표 값은 ${esc(p.label)} 합계 · 같은 지표의 시도별 제공월은 같음${m === "MOD_M" ? " · M kit 제조사 = 설치 제조사(키트 공급사는 확인 필요)" : ""}</div>` : ""}
+        ${m === "OLD" ? `<div class="note">연차 미상(판정 불가 등)은 분모에서 빼고 상세 팝업에 따로 표시</div>` : ""}</div>
+      <div class="card span-12"><h2>시도 표준 교차표 · ${esc(RG_UNMAPPED)} 진단</h2>
+        <div class="desc">원본 시도 라벨(큐브 region 인덱스) → 표준 시도·코드·경계 키 · 정확 일치만 사용(부분 문자열 검색 안 함) · ${esc(RG_UNMAPPED)} = 매핑되지 않은 라벨, 지도 밖에서 집계하고 전국 분모에 포함 · 현재 ${esc(RG_UNMAPPED)}: ${unkCounts}</div>
+        ${tableHtml("tRgStd", [{ key: "code", label: "코드", fmt: (v) => (v ? esc(v) : CHECK("공표 코드 확인 필요")) }, { key: "name", label: "표준 시도", left: true }, { key: "key", label: "약칭", left: true },
+          { key: "src", label: "원본 라벨", left: true }, { key: "bk", label: "경계 키", left: true }, { key: "run", label: "운행(대)", fmt: fmtN },
+          { key: "note", label: "비고", left: true, fmt: (v) => `<span style="color:#4A5763;white-space:normal;display:inline-block;max-width:420px">${esc(v)}</span>` }],
+          RG.map((r, k) => ({ code: r.code, name: r.name, key: r.key, src: r.src_labels.join(", ") || "—", bk: r.boundary_keys.join(" + "), run: d.run ? d.run.arr[k] : null, note: r.note })))}
+        <div class="note">경계 원천 ${esc(RSTD.boundary.name || "")} · ${esc(RSTD.boundary.repo || "")} @ ${esc(String(RSTD.boundary.commit || "").slice(0, 7))} · 원본 sha256 ${esc(String(RSTD.boundary.sha256_full_file || "").slice(0, 12))}… · 내장 파일 sha256 ${esc(String(RSTD.boundary.sha256_vendor_file || "").slice(0, 12))}… · ${esc(RSTD.boundary.processing || "")} · 라이선스 ${esc(RSTD.boundary.license || "")}</div></div>`;
+    // 검산: 시도 합 + 시도 확인 필요 = 전국 (같은 조건으로 따로 집계한 값과 비교)
+    const chk = [["운행", d.run, metricAgg("run", [], ALLRG)], ["NI", d.NI, metricAgg("NI", [], ALLRG, p.cur)], ["RM", d.RM, metricAgg("RM", [], ALLRG, p.cur)],
+      ["M kit", d.MOD_M, metricAgg("MOD_M", [], ALLRG, p.cur)], ["공통 잠재", d.POT, MC ? metricAgg("POT", [], ALLRG) : null]].map(([l, x, t]) => {
+      if (!x || t === null) return `${l} —`;
+      const s = x.arr.reduce((a, b) => a + b, 0);
+      return x.total === t ? `${l} ${fmtN(s)} + ${fmtN(x.unk)} = ${fmtN(t)} 일치` : `<span class="calc-na">${l} ${fmtN(s)} + ${fmtN(x.unk)} ≠ ${fmtN(t)}</span>`; });
+    document.getElementById("rgCheck").innerHTML = `검산 (${RG.length}개 시도 + ${esc(RG_UNMAPPED)} = 전국): ${chk.join(" · ")}${isCount && natDirect !== null && natCount !== natDirect ? ' <span class="calc-na">지도 지표 불일치</span>' : ""}`;
+    chart("rgMap", {
+      tooltip: { trigger: "item", confine: true, enterable: false, backgroundColor: "#fff", borderColor: "#D5DCE2", padding: 10,
+        extraCssText: "max-width:340px;white-space:normal;box-shadow:0 4px 14px rgba(0,0,0,.12)",
+        formatter: (x) => (RG_KEY[x.name] === undefined ? "" : rgTip(RG_KEY[x.name], d, m, p)) },
+      series: [{ type: "map", map: "KR_SIDO", roam: false, aspectScale: 0.82, layoutCenter: ["50%", "50%"], layoutSize: "96%", selectedMode: false,
+        label: { show: true, fontSize: 10.5 },
+        itemStyle: { borderColor: "#FFFFFF", borderWidth: 1 },
+        emphasis: { label: { show: true, fontWeight: "bold" }, itemStyle: { borderColor: "#18232D", borderWidth: 2 } },
+        data: RG.map((r, k) => { const c = rgColor(m, vals[k].v); return { name: r.key, value: vals[k].v,
+          itemStyle: { areaColor: c, borderColor: selK === k ? "#D08C3C" : "#FFFFFF", borderWidth: selK === k ? 3 : 1 },
+          label: Object.assign({ color: rgDark(c) ? "#FFFFFF" : "#18232D" }, RG_LABEL_OFFSET[r.key] ? { offset: RG_LABEL_OFFSET[r.key] } : {}),
+          emphasis: { itemStyle: { areaColor: rgShade(c) }, label: { color: rgDark(rgShade(c)) || rgDark(c) ? "#FFFFFF" : "#18232D" } } }; }) }],
+    }, (e) => { const k = RG_KEY[e.name]; if (k !== undefined) rgOpen(k, document.getElementById("rgMap")); });
+    // CSV: 시도 × 전 지표 (지도 지표와 무관하게 같은 조건)
+    const all = RG.map((r, k) => rgRow(d, k, p)).concat([rgRow(d, null, p)]);
+    EXTRA_CSV.rgAll = { name: "regional_all_metrics", title: `Regional Analysis 시도별 지표 (${p.label} · 운행·노후·잠재는 기준일 ${META.data_as_of || ""})`, rows: all,
+      cols: [{ label: "코드", key: "code" }, { label: "시도", key: "name" }, { label: "운행(대)", csv: (r) => csvNum(r.run) }, { label: "운행 전국 비중(%)", csv: (r) => csvPct(r.runSh) },
+        { label: `NI(대) ${p.label}`, csv: (r) => csvNum(r.NI) }, { label: "RM(대)", csv: (r) => csvNum(r.RM) }, { label: "M kit(대)", csv: (r) => csvNum(r.MOD_M) },
+        { label: "제공 월 수", csv: () => p.cur.length }, { label: "잠정(API 월 포함)", csv: () => (inApiM("NI", p.cur) ? "Y" : "N") },
+        { label: "노후 15년+(대)", csv: (r) => csvNum(r.oldN) }, { label: "연차 확인 운행(대)", csv: (r) => csvNum(r.oldD) }, { label: "노후 비중(%)", csv: (r) => csvPct(r.old) }, { label: "연차 미상(대)", csv: (r) => csvNum(r.oldU) },
+        { label: "공통 잠재 15~23년(대)", csv: (r) => csvNum(r.POT) },
+        { label: `${DIMS.maker[d.fm]} 점유율 분자(${RG_BASIS.find((x) => x[0] === (local.rgBasis || "run"))[1]})`, csv: (r) => csvNum(r.msN) }, { label: "점유율 분모", csv: (r) => csvNum(r.msD) },
+        { label: "점유율(%)", csv: (r) => (r.msSt === "held" ? `보류(${RG_MIN}대 미만)` : csvPct(r.ms)) }] };
+    CSV = { name: "regional_rank", title: `시도 순위 · ${rgMetricLabel(m, d)} (${rgBasisText(m, p)})`, rows: order.map((k) => ({ k, rank: rank[k], x: vals[k] })).concat([{ k: null, rank: null, x: unk }]),
+      cols: [{ label: "순위", csv: (r) => csvNum(r.rank) }, { label: "코드", csv: (r) => (r.k === null ? "" : RG[r.k].code || "확인 필요") }, { label: "시도", csv: (r) => (r.k === null ? RG_UNMAPPED : RG[r.k].name) },
+        { label: isCount ? "대수" : "비율(%)", csv: (r) => (r.x.st in RG_ST ? RG_ST[r.x.st] : isCount ? r.x.n : csvPct(r.x.n)) },
+        { label: isCount ? "전국 비중(%)" : "분자", csv: (r) => (isCount ? csvPct(share(r.x.n, natCount)) : csvNum(r.x.num)) },
+        { label: isCount ? "제공 월 수" : "분모", csv: (r) => (isCount ? (["NI", "RM", "MOD_M"].includes(m) ? p.cur.length : "") : csvNum(r.x.den)) }] };
+  }
+  function rgValNat(d, m) {
+    if (m === "OLD") { const n = d.OLD.num.reduce((a, b) => a + b, 0) + d.OLD.xNum, den = d.OLD.den.reduce((a, b) => a + b, 0) + d.OLD.xDen; return den ? { st: "ok", n: n / den } : { st: "calc" }; }
+    if (!d.MS) return { st: "na" };
+    const n = d.MS.num.reduce((a, b) => a + b, 0) + d.MS.xNum, den = d.MS.den.reduce((a, b) => a + b, 0) + d.MS.xDen; return den ? { st: "ok", n: n / den } : { st: "calc" };
+  }
+  function rgRow(d, k, p) {
+    const pick = (x) => (x ? (k === null ? x.unk : x.arr[k]) : null);
+    const ms = rgVal(d, "MS", k, p), od = rgVal(d, "OLD", k, p);
+    return { code: k === null ? "" : RG[k].code || "확인 필요", name: k === null ? RG_UNMAPPED : RG[k].name, run: pick(d.run), runSh: share(pick(d.run), d.run ? d.run.total : null),
+      NI: pick(d.NI), RM: pick(d.RM), MOD_M: pick(d.MOD_M), POT: pick(d.POT), oldN: od.num, oldD: od.den, oldU: od.unk, old: od.st === "calc" ? NaN : od.n,
+      msN: ms.num ?? null, msD: ms.den ?? null, ms: ms.st === "calc" ? NaN : ms.n, msSt: ms.st };
+  }
+
+  // ---------- 시도 상세 팝업 ----------
+  let rgOpener = null;
+  function rgClose(restore) {
+    const box = document.getElementById("rgModal"); if (!box) return;
+    box.remove(); document.body.classList.remove("modal-open");
+    if (restore && rgOpener && document.body.contains(rgOpener)) rgOpener.focus();
+    rgOpener = null;
+  }
+  function rgOpen(k, opener) {
+    rgClose(false);
+    rgOpener = opener || document.activeElement;
+    charts.forEach((c) => c.dispatchAction({ type: "hideTip" }));  // 터치로 연 경우 지도 툴팁이 팝업 위에 남지 않게
+    const box = document.createElement("div");
+    box.id = "rgModal"; box.className = "rg-modal";
+    box.innerHTML = `<div class="rg-dialog" role="dialog" aria-modal="true" aria-labelledby="rgModalTitle" tabindex="-1">${rgDetail(k)}</div>`;
+    document.body.appendChild(box); document.body.classList.add("modal-open");
+    box.querySelector(".rg-close").focus();
+  }
+  function rgDetail(k) {
+    const r = RG[k], p = period();
+    const one = (f) => rgSum(k, f);
+    // 2) 기준일 운행·전국 비중·노후·세그먼트
+    const run = one((x) => agg(BASE, { flt: baseFlt(x) }));
+    const runNat = agg(BASE, { flt: baseFlt(ALLRG) });
+    const ages = one((x) => agg(BASE, { flt: baseFlt(x), group: [AGE_DIM] }));
+    let oldN = 0, oldD = 0, oldU = 0; ages.forEach((v, a) => { if (+a === AGE_UNK) oldU += v; else { oldD += v; if (OLD_IDX.includes(+a)) oldN += v; } });
+    const segs = HAS_SEG ? one((x) => agg(BASE, { flt: baseFlt(x), group: ["bseg"] })) : null;
+    // 3) 연도별 실적 + 선택 기간 비교
+    const KS = [["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]];
+    const years = [...new Set(MONTHS.map((x) => +x.slice(0, 4)))];
+    const yr = {};
+    KS.forEach(([kk]) => {
+      const byYm = one((x) => agg(EV, { flt: Object.assign(evFlt(), x), kind: [KIND[kk]], group: ["ym"] }));
+      yr[kk] = years.map((y) => {
+        const ms = MONTHS.map((mm, i) => [mm, i]).filter(([mm, i]) => +mm.slice(0, 4) === y && covered(KIND[kk], i)).map(([, i]) => i);
+        if (!ms.length) return null;
+        return { v: ms.reduce((a, i) => a + (byYm.get(i) || 0), 0), n: ms.length, part: ms.length < 12 || (kk === "MOD_M" && ms.includes(MK_FIRST)) };
+      });
+    });
+    const cmpRows = rgCmpRows(k, p);
+    // 4) 공통 잠재 15~23년 (NI 기반 / RM 기반) + 24년 이상 RM 전용
+    let pot = null, over = null;
+    if (MC) {
+      pot = one((x) => agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.POT }, x)), group: ["origin", POT_AGE] }));
+      // 24년 이상 RM 전용 (potFlt는 경과연수 필터를 덮어쓰므로 구간별로 묶은 뒤 24년 이상만 꺼낸다)
+      if (POT_V2) { over = 0; [MC.K, MC.OBS24].forEach((c) => { over += one((x) => agg(BASE, { flt: potFlt(Object.assign({ mclass: c }, x)), group: [POT_AGE] })).get(OVER_BAND) || 0; }); }
+    }
+    const potCell = (o, b) => (pot ? pot.get(`${o}|${b}`) || 0 : null);
+    // 5) Service 업체 점유율 (분모 = 시도 운행 전체)
+    const mt = one((x) => agg(BASE, { flt: baseFlt(x), group: ["maint"] }));
+    const svc = DIMS.maint.map((n, i) => ({ n, i, v: mt.get(i) || 0 })).sort((a, b) => (["기타", "미상"].includes(a.n) - ["기타", "미상"].includes(b.n)) || b.v - a.v);
+    const svcSum = svc.reduce((a, x) => a + x.v, 0);
+    // 툴팁과 같은 세그먼트별 제조사 구성 (운행 기준)
+    const dTip = { tip: [new Map()], tipNull: false };
+    one((x) => agg(BASE, { flt: baseFlt(Object.assign({ bseg: null }, x)), group: ["bseg", "maker"] })).forEach((v, key) => {
+      const [s] = key.split("|"); dTip.tip[0].set(key, v); dTip.tip[0].set(`${s}|T`, (dTip.tip[0].get(`${s}|T`) || 0) + v); });
+    const mixHtml = rgSegMixWith(dTip);
+    const filt = conditionText().split(" / ").filter((x) => !/^지역|^기간|^비교/.test(x)).filter((x) => !/: 전체$/.test(x));
+    const anyProv = cmpRows.some((x) => x.prov);
+    const link = (page, l) => `<button class="btn"${sigGo({ page, patch: { year: S.year, month: S.month, mode: S.mode, compare: S.compare, region: r.src_idx[0] } })}>${l}</button>`;
+    const pctOr = (n, den) => (den === 0 ? CALC_NA("분모 0") : den < RG_MIN ? `<span class="calc-na" title="표본 ${RG_MIN}대 미만">보류</span>` : fmtPct(n / den));
+    return `
+      <div class="rg-dh"><div><h2 id="rgModalTitle">${esc(r.name)} <span class="rg-code">${r.code ? "코드 " + esc(r.code) : "코드 확인 필요"}</span></h2>
+        <div class="desc">기준일 ${esc(META.data_as_of || "—")} · 실적 기간 ${esc(p.label)} vs ${esc(p.cmpLabel)} · 필터 ${filt.length ? esc(filt.join(" / ")) : "없음"}${r.src_labels.length > 1 ? ` · 원본 라벨 ${esc(r.src_labels.join("+"))} 합산` : ""}
+          ${anyProv ? ` · <span class="sig-prov">잠정</span> ${esc(API_NOTE)}` : ""}</div></div>
+        <button class="icon-btn rg-close" data-rgclose="1" aria-label="닫기">✕</button></div>
+      <div class="rg-sec"><h3>기준일 운행 ${ASOF_BADGE}</h3>
+        <div class="rg-kv"><div><span>운행 대수</span><b>${fmtNU(run, "대")}</b></div><div><span>전국 대비</span><b>${fmtPct(share(run, runNat))}</b><em>전국 ${fmtN(runNat)}대(${esc(RG_UNMAPPED)} 포함)</em></div>
+          <div><span>노후 비중 15년+</span><b>${fmtPct(share(oldN, oldD))}</b><em>${fmtN(oldN)} / ${fmtN(oldD)}대 · 연차 미상 ${fmtN(oldU)}대</em></div>
+          ${HAS_SEG ? SEG_ORDER.map((b) => `<div><span><i class="swatch" style="background:${SEG_COLORS[DIMS.bseg[b]] || "#999"}"></i>${esc(DIMS.bseg[b])}</span><b>${fmtNU(segs.get(b) || 0, "대")}</b><em>${fmtPct(share(segs.get(b) || 0, run))}</em></div>`).join("") : ""}</div>
+        ${HAS_SEG ? `<div class="rg-mixwrap"><div class="rg-tip-s">세그먼트별 운행 제조사 구성 · 분모 = 그 세그먼트 전체(기타·미상 포함)</div>${mixHtml}</div>` : ""}</div>
+      <div class="rg-sec"><h3>NI · RM · M kit 실적</h3>
+        ${tableHtml("tRgCmp", [{ key: "l", label: "지표", left: true }, { key: "cur", label: esc(p.label), fmt: fmtN }, { key: "prv", label: esc(p.cmpLabel), fmt: (v, x) => (x.hold ? '<span class="sig-prov">보류</span>' : fmtN(v)) },
+          { key: "diff", label: "차이(대)", fmt: (v) => (v === null ? NA : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toLocaleString("ko-KR")}</span>`) },
+          { key: "g", label: "변화율", fmt: fmtYoY }, { key: "prov", label: "상태", fmt: (v, x) => (x.hold ? "M kit 2019-03 부분 월 · 비교 보류" : v ? '<span class="sig-prov">잠정</span>' : "확정") }], cmpRows)}
+        <div class="table-wrap"><table class="data rg-years"><thead><tr><th class="l">연도</th>${years.map((y) => `<th>${y}</th>`).join("")}</tr></thead><tbody>
+          ${KS.map(([kk, l]) => `<tr><td class="l">${l}</td>${yr[kk].map((c) => `<td>${c === null ? NA : `${fmtN(c.v)}${c.part ? `<sup title="제공 ${c.n}개월${kk === "MOD_M" && c.part && c.n === 12 ? " · 첫 달 부분 월" : ""}">*</sup>` : ""}`}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <div class="note">*는 일부 월만 있는 연도(같은 연도 안 비교만 의미) · 0은 실적 0, —는 자료 미제공 · NI·RM은 설치월, M kit는 첫 적격 수시검사 관측월 · M kit 제조사 = 설치 제조사이며 키트 공급사는 확인 필요${API_ON ? ` · ${esc(API_NOTE)}` : ""}</div></div>
+      <div class="rg-sec"><h3>RM·MOD 공통 잠재 15~23년 ${ASOF_BADGE}</h3>
+        ${pot ? tableHtml("tRgPot", [{ key: "o", label: "기반", left: true }].concat(POT_BANDS.map((b, j) => ({ key: "b" + j, label: POT_LABELS[j], fmt: fmtN }))).concat([{ key: "t", label: "합계", fmt: fmtN }]),
+          [["NI 기반 (최초설치일)", ORIGIN_NI], ["RM 기반 (교체 설치일)", ORIGIN_RM]].map(([l, o]) => { const row = { o: l }; let t = 0; POT_BANDS.forEach((b, j) => { row["b" + j] = potCell(o, b); t += row["b" + j]; }); row.t = t; return row; }),
+          { total: (() => { const row = { o: "공통 잠재 합계" }; let t = 0; POT_BANDS.forEach((b, j) => { row["b" + j] = potCell(ORIGIN_NI, b) + potCell(ORIGIN_RM, b); t += row["b" + j]; }); row.t = t; return row; })() })
+          + (over !== null ? `<div class="note">24년 이상 RM 전용 잠재(M kit·T kit 적용 추정) ${fmtNU(over, "대")} · 공통 잠재 합계에 넣지 않음</div>` : "")
+          : `<div class="note">${CHECK("잠재 분류 자료 없음")}</div>`}</div>
+      <div class="rg-sec"><h3>Service 유지관리 업체 ${ASOF_BADGE}</h3>
+        ${run < RG_MIN ? `<div class="note"><span class="calc-na">운행 ${fmtN(run)}대 · 표본 ${RG_MIN}대 미만 · 비율 보류</span></div>` : ""}
+        ${tableHtml("tRgSvc", [{ key: "n", label: "업체", left: true, fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` }, { key: "v", label: "관리 대수", fmt: fmtN }, { key: "sh", label: "점유율", fmt: (v, x) => pctOr(x.v, run) }],
+          svc.map((x) => ({ n: x.n, v: x.v, sh: null })), { total: { n: "합계", v: svcSum, sh: null } })}
+        <div class="note">전국 Top ${DIMS.maint.length - 2} + 기타 + 미상 차원 재사용 · 분모 = 시도 운행 전체 · 검산 ${svcSum === run ? `합계 ${fmtN(svcSum)} = 운행 ${fmtN(run)} 일치` : `<span class="calc-na">합계 ${fmtN(svcSum)} ≠ 운행 ${fmtN(run)}</span>`} · 지역 업체 순위는 별도 정제 집계 필요</div></div>
+      <div class="rg-sec"><h3>같은 시도·필터로 열기</h3><div class="rg-links">${link("ni", "NI Market")}${link("mod", "RM·MOD Market")}${link("segment", "Segment")}${link("competitor", "Competitor")}${link("service", "Service")}</div>
+        <div class="note">링크는 이 시도를 전역 지역 필터로 걸고 해당 화면을 엽니다.</div></div>`;
+  }
+  function rgSegMixWith(dTip) { return rgSegMix(0, dTip); }
+  // 선택 기간 vs 비교 기간 (Market Signals 지역 신호와 같은 evSum·잠정·M kit 2019-03 보류 규칙)
+  function rgCmpRows(k, p) {
+    return [["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]].map(([kk, l]) => {
+      const cur = rgSum(k, (x) => evSum([KIND[kk]], p.cur, x));
+      const hold = kk === "MOD_M" && MK_FIRST !== undefined && (p.cur.includes(MK_FIRST) || (p.cmp || []).includes(MK_FIRST));
+      const prv = hold ? null : rgSum(k, (x) => evSum([KIND[kk]], p.cmp, x));
+      const prov = inApiM(kk, p.cur) || inApiM(kk, p.cmp);
+      return { key: kk, l, cur, prv, diff: cur === null || prv === null ? null : cur - prv, g: growth(cur, prv), prov, hold };
+    });
+  }
+
   // ---------- 페이지: Data Explorer (미연동) ----------
   const PLANNED_COLUMNS = [
     ["승강기고유번호", "문자형, 선행 0 보존 (0으로 시작 159,654행)"], ["승강기상태", "운행중·휴지·폐지"],
@@ -1720,9 +2100,10 @@
 
   // ---------- 렌더링 ----------
   const RENDER = { overview: pageOverview, ni: pageNi, mod: pageMod, service: pageService, competitor: pageCompetitor,
-    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: (el) => pageSoon(el, "regional"), signals: pageSignals };
+    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: pageRegional, signals: pageSignals };
 
   function render() {
+    rgClose(false);
     charts.splice(0).forEach((c) => c.dispose());
     const pg = PAGES.find((x) => x[0] === S.page) || PAGES[0];
     document.getElementById("pageTitle").textContent = pg[1];
@@ -1754,8 +2135,11 @@
     setState({ [k]: val });
   });
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-go],[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
+    if (e.target.classList && e.target.classList.contains("rg-modal")) { rgClose(true); return; }
+    const t = e.target.closest("[data-rgclose],[data-rg],[data-go],[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
     if (!t) return;
+    if (t.dataset.rgclose) { rgClose(true); return; }
+    if (t.dataset.rg !== undefined) { rgOpen(+t.dataset.rg, t); return; }
     if (t.matches("nav a")) { e.preventDefault(); location.hash = t.dataset.page; document.getElementById("sidebar").classList.remove("open"); return; }
     if (t.id === "menuToggle") { document.getElementById("sidebar").classList.toggle("open"); return; }
     if (t.id === "btnReset") { const page = S.page; S = Object.assign({}, DEFAULT, { page }); local.sort = {}; render(); return; }
@@ -1776,6 +2160,20 @@
     }
     if (t.dataset.click) { const patch = JSON.parse(t.dataset.click); if (patch.maker !== undefined && patch.maker === S.maker) patch.maker = null; setState(patch); }
   });
+  // V0.9 지역 팝업: Escape로 닫고 포커스 복귀, 순위표 행은 Enter·Space로 열기, 팝업 안 Tab 순환
+  document.addEventListener("keydown", (e) => {
+    const box = document.getElementById("rgModal");
+    if (box && e.key === "Escape") { e.preventDefault(); rgClose(true); return; }
+    if (box && e.key === "Tab") {
+      const f = [...box.querySelectorAll("button,[href],[tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled);
+      if (f.length) { const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+      return;
+    }
+    const t = e.target.closest && e.target.closest("tr[data-rg]");
+    if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); rgOpen(+t.dataset.rg, t); }
+  });
   window.addEventListener("hashchange", () => {
     const id = location.hash.slice(1);
     if (RENDER[id] && id !== S.page) setState({ page: id });
@@ -1787,5 +2185,5 @@
   if (RENDER[initial]) S.page = initial;
   render();
   // 검수용 노출 (화면 동작에는 사용하지 않음)
-  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; }, signals: computeSignals, signalFacts };
+  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; }, signals: computeSignals, signalFacts, regional: { RG, MIN: RG_MIN, PAL: RG_PAL, ZERO: RG_ZERO, GRAY: RG_GRAY, compute: rgCompute, val: rgVal, color: rgColor, cmpRows: rgCmpRows, detail: rgDetail, open: rgOpen, close: rgClose } };
 })();

@@ -421,15 +421,19 @@
     const L = window.__EMI_LOCAL__;
     if (!box || !L || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
     let since = 0, timer = null;
+    const driveOn = () => { try { return localStorage.getItem("emiDrive") !== "0"; } catch (e) { return true; } };
     const view = (s, msg, cls) => {
       const busy = s && s.running;
       const label = !s || busy ? "" : s.up_to_date ? `최신 · ${s.target_end}까지` : `업데이트 필요 · 목표 ${s.target_end} (반영 ${s.api_through || "없음"})`;
       box.hidden = false;
       box.innerHTML = `<button class="btn primary" id="updBtn" ${busy || (s && !s.has_key) ? "disabled" : ""}>${busy ? "업데이트 중…" : "업데이트"}</button>
+        ${s && !busy ? `<label class="upd-drive" title="${s.drive_ready ? "끄면 PC 작업 폴더에만 저장" : "drive_sync.py auth를 한 뒤 사용 가능"}"><input type="checkbox" id="updDrive" ${s.drive_ready ? "" : "disabled"} ${s.drive_ready && driveOn() ? "checked" : ""}> Drive 업로드</label>` : ""}
         ${label ? `<span class="upd-state ${s.up_to_date ? "ok" : "due"}">${esc(label)}</span>` : ""}
+        ${s && !busy && s.last_run && s.last_run.ok && s.last_run.drive_error ? '<span class="upd-msg err">지난 실행 Drive 업로드 실패 · PC에는 반영됨</span>' : ""}
         ${s && !s.has_key ? '<span class="upd-msg err">인증키 없이 열림 · 창을 닫고 키를 넣어 다시 여세요</span>' : ""}
         ${msg ? `<span class="upd-msg ${cls || ""}">${esc(msg)}</span>` : ""}`;
       const b = document.getElementById("updBtn"); if (b) b.onclick = start;
+      const d = document.getElementById("updDrive"); if (d) d.onchange = () => { try { localStorage.setItem("emiDrive", d.checked ? "1" : "0"); } catch (e) { /* 저장 불가 무시 */ } };
     };
     const status = () => fetch("/api/status", { cache: "no-store" }).then((r) => r.json());
     const poll = () => fetch(`/api/progress?since=${since}`, { cache: "no-store" }).then((r) => r.json()).then((p) => {
@@ -441,7 +445,9 @@
       else status().then((s) => view(s, `중단: ${(p.result && p.result.error) || "알 수 없는 오류"} · 공개 자료는 그대로입니다`, "err"));
     }).catch(() => {});
     function start() {
-      fetch("/api/update", { method: "POST", headers: { "X-EMI-Token": L.token } })
+      const d = document.getElementById("updDrive");
+      const drive = !!(d && d.checked);
+      fetch("/api/update", { method: "POST", headers: { "X-EMI-Token": L.token, "Content-Type": "application/json" }, body: JSON.stringify({ drive }) })
         .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
         .then(({ ok, j }) => {
           if (!ok) return status().then((s) => view(s, j.error || "시작 실패", "err"));

@@ -5,6 +5,10 @@ dist/market_dashboard.html 을 만든다. 결과 파일은 더블클릭으로 �
 """
 import json
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import insight_rules  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -15,8 +19,13 @@ def read(*p):
 
 
 def main():
+    meta = json.loads(read("data", "public", "metadata.json"))
+    # V0.8: Market Signals 임계값 = config/market_rules.json insight_rules (검증 후 metadata에 싣는다)
+    rules = insight_rules.load()
+    if rules is not None:
+        meta["insight_rules"] = rules
     data = {
-        "metadata": json.loads(read("data", "public", "metadata.json")),
+        "metadata": meta,
         "events": json.loads(read("data", "public", "events_cube.json")),
         "base": json.loads(read("data", "public", "base_cube.json")),
     }

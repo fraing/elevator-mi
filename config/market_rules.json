@@ -476,5 +476,42 @@
         }
       ]
     }
+  },
+  "insight_rules": {
+    "version": "v0.8-2026-12-15",
+    "note": "V0.8 Market Signals 임계값 단일 원천 (GPT V0.8 검토 채택, 수치는 초안 유지). build_html.py가 검증 후 metadata.insight_rules로 싣는다",
+    "market": {
+      "min_base": 100,
+      "growth_pct": 5
+    },
+    "segment": {
+      "min_base": 100,
+      "growth_pct": 10,
+      "top": 3
+    },
+    "region": {
+      "min_base": 100,
+      "growth_pct": 15,
+      "top": 3
+    },
+    "share": {
+      "min_market": 300,
+      "pp": 1.0,
+      "top": 3
+    },
+    "share_segment": {
+      "min_market": 300,
+      "pp": 2.0,
+      "top": 3
+    },
+    "quality": {
+      "share_pct": 1.0,
+      "rise_pp": 0.5,
+      "unclassified_pct": 0.5
+    },
+    "exclude_makers": [
+      "기타",
+      "미상"
+    ]
   }
 }

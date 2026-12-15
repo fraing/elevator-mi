@@ -1484,20 +1484,30 @@
     const segIdx = HAS_SEG && S.bseg === null ? SEG_ORDER.filter((i) => i !== SEG_CHK) : [];
     const regIdx = S.region === null ? DIMS.region.map((_, i) => i) : [];
     const cautions = [];
+    // 근거 보기: 해당 화면 + 같은 기간·비교 기준·필터(현재 상태)를 그대로 복원하고 신호의 차원만 덧붙인다
+    const keep = { year: S.year, month: S.month, mode: S.mode, compare: S.compare };
+    const lk = (page, patch) => ({ page, patch: Object.assign({}, keep, patch) });
     const metrics = SIG_METRICS.map(([key, name, kindsF, page]) => {
       const kinds = kindsF();
       if (kinds.some((k) => k === undefined)) return null;
       const cur = evSum(kinds, p.cur);
-      if (cur === null) return null;  // 이 기간에 월별 자료 없음 (예: M kit 2019-03 이전)
-      let partialCmp = false;
-      const provisional = key === "MOD_M" ? IAPI_ON && inApi(p.cur) : inApi(p.cur);
-      let caution = provisional ? (key === "MOD_M" ? `M kit ${API_RANGE}은 API 수집분이라 이후 승인될 검사가 더해질 수 있습니다(감소는 과소 집계일 수 있음).` : `${API_RANGE}은 설치정보 API 수집분으로 하반기 스냅샷 대조 후 바뀔 수 있습니다.`) : "";
-      if (key === "MOD_M" && META.event_coverage && META.event_coverage.MOD_M) {
-        const first = ymIndex[META.event_coverage.MOD_M[0]];
-        // 첫 달(2019-03)은 28일부터의 부분 월 → 비교 기간에 들어가면 증감·M/S 신호를 만들지 않는다
-        if ((p.cmp || []).includes(first)) { partialCmp = true;
-          cautions.push({ title: "M kit 부분 월 비교 제외", text: `M kit ${MONTHS[first]}은 ${MKIT_FROM}부터의 부분 월이라 이 월이 비교 기간에 들어간 M kit 증감·M/S 신호는 만들지 않았습니다.`, link: { page: "mod", patch: {} } }); }
+      const cov = META.event_coverage && META.event_coverage[key];
+      if (cur === null) {  // 이 기간에 월별 자료 없음 (예: M kit 2019-03 이전) → 유형별 안내
+        if (p.cur.length) cautions.push({ title: `${name} 자료 없는 기간`, text: `${name} 월별 실적은 ${cov ? `${cov[0]}~${cov[1]}` : "제공 범위"}만 있어 ${p.label}에는 ${name} 신호를 만들지 않았습니다.` });
+        return null;
       }
+      const apiCur = key === "MOD_M" ? IAPI_ON && inApi(p.cur) : inApi(p.cur);
+      const apiCmp = key === "MOD_M" ? IAPI_ON && inApi(p.cmp) : inApi(p.cmp);
+      const provisional = apiCur || apiCmp;  // 당기 또는 비교 기간에 API 수집분 → 잠정 (GPT V0.8 검토)
+      const caution = provisional ? (key === "MOD_M" ? `M kit ${API_RANGE}은 안전검사이력 API 수집분이라 이후 승인될 검사가 더해질 수 있습니다(현재 수집분 기준).` : `${API_RANGE}은 설치정보 API 수집분으로 하반기 스냅샷 대조 후 바뀔 수 있습니다.`) : "";
+      // M kit 첫 달(2019-03)은 28~31일 부분 월 → 당기·비교 어느 쪽에 들어가도 M kit 증감·점유율 신호 보류(일수 환산 안 함)
+      let held = null;
+      if (key === "MOD_M" && cov) {
+        const first = ymIndex[cov[0]];
+        const where = p.cur.includes(first) ? "당기" : (p.cmp || []).includes(first) ? "비교 기간" : null;
+        if (where) held = `M kit ${cov[0]}은 ${MKIT_FROM}부터의 부분 월이고 ${where}에 들어 있어 M kit 증감·점유율 변화 신호를 보류했습니다. 월 수치는 RM·MOD Market에서 그대로 볼 수 있습니다(일수 환산 안 함).`;
+      }
+      const partialCmp = !!held;
       const cmpM = partialCmp ? null : p.cmp;
       const prev = evSum(kinds, cmpM);
       const c2 = (g) => (g ? evBy(kinds, p.cur, g) : null), p2 = (g) => (cmpM ? evBy(kinds, cmpM, g) : null);
@@ -1508,11 +1518,11 @@
       const makerSeg = [];
       if (msc) segIdx.forEach((b) => DIMS.maker.forEach((mn, m) => makerSeg.push({ seg: b, segName: DIMS.bseg[b], i: m, name: mn,
         cur: msc.get(`${b}|${m}`) || 0, prev: msp ? msp.get(`${b}|${m}`) || 0 : null, segCur: sc ? sc.get(b) || 0 : null, segPrev: sp ? sp.get(b) || 0 : null,
-        link: { page: "competitor", patch: { bseg: b, maker: m } } })));
-      return { key, name, cur, prev, provisional, caution: caution.trim(), link: { page, patch: {} },
-        segments: segIdx.map((i) => ({ i, name: DIMS.bseg[i], cur: sc.get(i) || 0, prev: sp ? sp.get(i) || 0 : null, link: { page, patch: { bseg: i } } })),
-        regions: regIdx.map((i) => ({ i, name: DIMS.region[i], cur: rc.get(i) || 0, prev: rp ? rp.get(i) || 0 : null, link: { page, patch: { region: i } } })),
-        makers: mr.rows.map((r) => ({ i: r.idx, name: r.maker, cur: r.cur, prev: r.prev, link: { page: "competitor", patch: { maker: r.idx } } })),
+        link: lk("competitor", { bseg: b, maker: m }) })));
+      return { key, name, cur, prev, provisional, held, caution, link: lk(page, {}),
+        segments: segIdx.map((i) => ({ i, name: DIMS.bseg[i], cur: sc.get(i) || 0, prev: sp ? sp.get(i) || 0 : null, link: lk(page, { bseg: i }) })),
+        regions: regIdx.map((i) => ({ i, name: DIMS.region[i], cur: rc.get(i) || 0, prev: rp ? rp.get(i) || 0 : null, link: lk(page, { region: i }) })),
+        makers: mr.rows.map((r) => ({ i: r.idx, name: r.maker, cur: r.cur, prev: r.prev, link: lk("competitor", { maker: r.idx }) })),
         makerSeg };
     }).filter(Boolean);
     // 데이터 품질: NI·RM 설치 기록 중 제조사 미상·세그먼트 확인 필요, 분류 불가 이벤트
@@ -1521,20 +1531,20 @@
     const nr = evSum(IR, p.cur), nrP = evSum(IR, p.cmp);
     const unk = DIMS.maker.indexOf("미상");
     if (nr !== null && unk >= 0 && S.maker === null) quality.push({ key: "maker_unknown", name: "제조사 미상 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { maker: unk }), den: nr,
-      prevNum: evSum(IR, p.cmp, { maker: unk }), prevDen: nrP, hint: "제조사 매핑표(config/manufacturer_mapping.csv) 확인 대상입니다.", link: { page: "competitor", patch: { maker: unk } } });
+      prevNum: evSum(IR, p.cmp, { maker: unk }), prevDen: nrP, hint: "제조사 매핑표(config/manufacturer_mapping.csv) 확인 대상입니다.", link: lk("competitor", { maker: unk }) });
     if (nr !== null && HAS_SEG && S.bseg === null && SEG_CHK >= 0) quality.push({ key: "segment_check", name: "세그먼트 확인 필요 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { bseg: SEG_CHK }), den: nr,
-      prevNum: evSum(IR, p.cmp, { bseg: SEG_CHK }), prevDen: nrP, hint: "정격속도·건물 주소·용도 결측 건입니다.", link: { page: "segment", patch: { bseg: SEG_CHK } } });
+      prevNum: evSum(IR, p.cmp, { bseg: SEG_CHK }), prevDen: nrP, hint: "정격속도·건물 주소·용도 결측 건입니다.", link: lk("segment", { bseg: SEG_CHK }) });
     const bUnk = DIMS.btype.indexOf("미상");
     if (nr !== null && bUnk >= 0 && S.btype === null) quality.push({ key: "btype_unknown", name: "건물용도 미상 NI·RM", denName: "같은 기간 NI·RM", num: evSum(IR, p.cur, { btype: bUnk }), den: nr,
-      prevNum: evSum(IR, p.cmp, { btype: bUnk }), prevDen: nrP, hint: "건물용도 매핑표 확인 대상입니다.", link: { page: "ni", patch: { btype: bUnk } } });
+      prevNum: evSum(IR, p.cmp, { btype: bUnk }), prevDen: nrP, hint: "건물용도 매핑표 확인 대상입니다.", link: lk("ni", { btype: bUnk }) });
     if (KIND.UNCLASSIFIED !== undefined && nr !== null) {
       const u = evSum([KIND.UNCLASSIFIED], p.cur), uP = evSum([KIND.UNCLASSIFIED], p.cmp);
       if (u !== null) quality.push({ key: "unclassified", name: "시장 분류 불가 설치 기록", denName: "같은 기간 NI·RM·분류 불가", num: u, den: nr + u,
-        prevNum: uP, prevDen: uP === null || nrP === null ? null : nrP + uP, hint: "날짜·ID가 무효인 설치 기록으로 NI·RM 어디에도 넣지 않았습니다.", link: { page: "datamgmt", patch: {} } });
+        prevNum: uP, prevDen: uP === null || nrP === null ? null : nrP + uP, hint: "날짜·ID가 무효인 설치 기록으로 NI·RM 어디에도 넣지 않았습니다.", link: lk("datamgmt", {}) });
     }
-    if (p.cur.length && p.cur.length < nums.length) cautions.push({ title: "일부 월만 있는 기간", text: `${p.label}: 선택한 기간 중 자료가 있는 달만 비교했습니다(${p.cmpLabel}도 같은 달).` });
-    if (inApi(p.cur)) cautions.push({ title: "API 수집분 포함 (잠정)", text: `${API_NOTE}. ${IAPI_ON ? IAPI_NOTE + "." : ""} 이 기간 신호는 잠정치입니다.`, link: { page: "datamgmt", patch: {} } });
-    if (S.maker !== null) cautions.push({ title: "제조사 선택", text: `제조사 선택(${DIMS.maker[S.maker]})은 시장 신호의 분모를 바꾸지 않습니다. 선택한 제조사의 M/S 신호는 기준 밖이어도 맨 위에 고정합니다.` });
+    if (p.cur.length && p.cur.length < nums.length) cautions.push({ title: "일부 월만 있는 기간", text: `${p.label}: 자료가 있는 ${MONTHS[p.cur[0]]}~${MONTHS[p.cur[p.cur.length - 1]]}만 비교했습니다${p.cmp ? `(${p.cmpLabel} ${MONTHS[p.cmp[0]]}~${MONTHS[p.cmp[p.cmp.length - 1]]})` : ""}.` });
+    if (inApi(p.cur) || inApi(p.cmp)) cautions.push({ title: "API 수집분 포함 (잠정)", text: `${inApi(p.cur) ? "당기" : ""}${inApi(p.cur) && inApi(p.cmp) ? "·" : ""}${inApi(p.cmp) ? "비교 기간" : ""}에 API 수집 월이 있습니다. ${API_NOTE}. ${IAPI_ON ? IAPI_NOTE + "." : ""} 이 지표들의 신호는 잠정으로 따로 셉니다.`, link: lk("datamgmt", {}) });
+    if (S.maker !== null) cautions.push({ title: "제조사 선택", text: `제조사 선택(${DIMS.maker[S.maker]})은 시장 신호의 분모를 바꾸지 않습니다. 선택한 제조사의 점유율 신호는 '선택 제조사' 카드에 따로 고정하며, 기준 초과 건수와 상한에는 영향을 주지 않습니다.` });
     if (!MC || !HAS_SEG) cautions.push({ title: "세그먼트 자료 없음", text: "이 데이터에는 건물용도 세그먼트 차원이 없어 세그먼트 신호를 만들지 않았습니다." });
     return { period: { label: p.label, cmpLabel: p.cmpLabel, comparable: !!p.cmp, partial: p.cur.length < nums.length, cautions },
       metrics, quality, focusMaker: focusMaker(), selectedMaker: S.maker };
@@ -1544,20 +1554,26 @@
     return INS.buildSignals(signalFacts(), META.insight_rules || null);
   }
   const sigGo = (link) => (link ? ` data-go='${esc(JSON.stringify(link)).replace(/'/g, "&#39;")}'` : "");
+  // 점유율 신호는 분자/분모 두 기간, 품질은 진단 수치/분모를 카드 아래에 같이 적는다 (CSV와 같은 값)
+  const sigBasis = (s) => (s.den !== undefined && s.den !== null
+    ? `분자/분모 · 당기 ${fmtN(s.num)}/${fmtN(s.den)}대${s.prevDen !== undefined && s.prevDen !== null ? ` · 비교 ${fmtN(s.prevNum)}/${fmtN(s.prevDen)}대` : ""}` : "");
   function signalItem(s, compact) {
-    return `<li class="sig sig-${s.dir}${s.flagged ? "" : " muted"}">
+    const basis = compact ? "" : sigBasis(s);
+    return `<li class="sig sig-${s.dir}${s.flagged ? "" : " muted"}" data-sig="${esc(s.id)}">
       <span class="sig-ico" aria-hidden="true">${SIG_ICON[s.dir] || "·"}</span>
-      <div class="sig-body"><div class="sig-title"><span class="sig-cat">${esc(SIG_CAT[s.cat] || s.cat)}</span>${esc(s.title)}${s.pinned ? ' <span class="sig-pin">선택 제조사</span>' : ""}${s.provisional ? ` <span class="sig-prov" title="${esc(s.caution || "API 수집분이 포함된 기간 · 추후 변경 가능")}">잠정</span>` : ""}</div>
-        <div class="sig-text">${esc(s.text)}</div>${s.caution && !s.provisional && !compact ? `<div class="sig-caution">${esc(s.caution)}</div>` : ""}</div>
+      <div class="sig-body"><div class="sig-title"><span class="sig-cat">${esc(SIG_CAT[s.cat] || s.cat)}</span>${esc(s.title)}${s.pinned ? ' <span class="sig-pin">선택 제조사</span>' : ""}${s.pinned && !s.flagged && s.exceeded ? ' <span class="sig-pin">기준 충족 · 상한 밖</span>' : ""}${s.provisional ? ` <span class="sig-prov" title="${esc(s.caution || "API 수집분이 포함된 기간 · 추후 변경 가능")}">잠정</span>` : ""}${s.held ? ' <span class="sig-prov">보류</span>' : ""}</div>
+        <div class="sig-text">${esc(s.text)}</div>${basis ? `<div class="sig-basis">${basis}</div>` : ""}${s.caution && !s.provisional && !compact ? `<div class="sig-caution">${esc(s.caution)}</div>` : ""}</div>
       ${s.link ? `<button class="btn sig-go"${sigGo(s.link)}>근거 보기</button>` : ""}</li>`;
   }
-  const sigVal = (s) => (s.cur === null || s.cur === undefined ? "" : s.unit === "%p" || s.cat === "quality" ? (s.cur * 100).toFixed(2) : s.cur);
-  const sigPrev = (s) => (s.prev === null || s.prev === undefined ? "" : s.unit === "%p" || s.cat === "quality" ? (s.prev * 100).toFixed(2) : s.prev);
+  const isPct = (s) => s.unit === "%p" || s.cat === "quality";
+  const sigVal = (s) => (s.cur === null || s.cur === undefined ? "" : isPct(s) ? (s.cur * 100).toFixed(2) : s.cur);
+  const sigPrev = (s) => (s.prev === null || s.prev === undefined ? "" : isPct(s) ? (s.prev * 100).toFixed(2) : s.prev);
+  const sigCountLine = (res) => `기준 충족 후보 ${res.summary.candidates}건 · 표시 ${res.summary.shown}건 · 지표별 상한으로 제외 ${res.summary.capped}건 · 확정 증가 ${res.summary.up} · 확정 감소 ${res.summary.down} · 잠정 ${res.summary.provisional} · 품질 경고 ${res.summary.warn}`;
   function signalsCard(res, limit) {
     if (!res) return `<div class="card span-12"><h2>Market Signals</h2><div class="empty">규칙 엔진(insights.js)이 없습니다.</div></div>`;
     const top = INS.pickTop(res.signals, limit);
     return `<div class="card span-12" id="ovSignals"><div class="card-head"><div><h2>Market Signals · 자동 인사이트 ${demoTag}</h2>
-      <div class="desc">${esc(period().label)} vs ${esc(period().cmpLabel)} · 규칙 기반(유료 AI 미사용) · 기준을 넘은 신호 ${res.summary.total}건 중 ${top.length}건(시장 전체 우선, 구분별 번갈아) · 성장 ${res.summary.up} · 감소 ${res.summary.down} · 품질 경고 ${res.summary.warn}</div></div>
+      <div class="desc">${esc(period().label)} vs ${esc(period().cmpLabel)} · 규칙 기반(유료 AI 미사용) · 표시 신호 ${res.summary.shown}건 중 ${top.length}건(확정 시장 신호 → 구분별 대표 → 잠정 순) · ${sigCountLine(res)}</div></div>
       <div class="tools"><button class="btn"${sigGo({ page: "signals", patch: {} })}>전체 보기</button></div></div>
       ${top.length ? `<ul class="sig-list two">${top.map((s) => signalItem(s, true)).join("")}</ul>` : `<div class="note">기준을 넘은 변화가 없습니다. 전체 보기에서 보합·참고 항목을 볼 수 있습니다.</div>`}</div>`;
   }
@@ -1565,37 +1581,45 @@
     const res = computeSignals();
     if (!res) { el.innerHTML = signalsCard(null); return; }
     const p = period(); const R = res.rules;
-    const flagged = res.signals.filter((s) => s.flagged), rest = res.signals.filter((s) => !s.flagged);
+    const flagged = res.signals.filter((s) => s.flagged), pinned = res.signals.filter((s) => s.pinned), rest = res.signals.filter((s) => !s.flagged && !s.pinned);
     const groups = ["market", "segment", "region", "share", "share_segment", "quality"].map((c) => [c, flagged.filter((s) => s.cat === c)]).filter(([, a]) => a.length);
     const RULE_ROWS = [
-      { k: "시장 전체 (NI·RM·M kit)", v: `|증감률| ≥ ${R.market.growth_pct}% · 비교 기간 ${fmtN(R.market.min_base)}대 이상` },
-      { k: "세그먼트 (APT·APT外·STO)", v: `|증감률| ≥ ${R.segment.growth_pct}% · 비교 기간 ${fmtN(R.segment.min_base)}대 이상 · 증감 대수 큰 순 ${R.segment.top}건/지표` },
-      { k: "지역 (시도)", v: `|증감률| ≥ ${R.region.growth_pct}% · 비교 기간 ${fmtN(R.region.min_base)}대 이상 · 증감 대수 큰 순 ${R.region.top}건/지표` },
-      { k: "제조사 M/S (시장 전체)", v: `|M/S 증감| ≥ ${R.share.pp}%p · 두 기간 시장 ${fmtN(R.share.min_market)}대 이상 · 큰 순 ${R.share.top}건/지표 · ${R.exclude_makers.join("·")} 제외(분모에는 포함)` },
-      { k: "제조사 M/S (세그먼트 안)", v: `|M/S 증감| ≥ ${R.share_segment.pp}%p · 두 기간 세그먼트 시장 ${fmtN(R.share_segment.min_market)}대 이상 · 큰 순 ${R.share_segment.top}건/지표` },
-      { k: "데이터 품질", v: `비중 ≥ ${R.quality.share_pct}% (분류 불가 ≥ ${R.quality.unclassified_pct}%) 또는 비교 기간보다 ${R.quality.rise_pp}%p 이상 상승` },
+      { k: "시장 전체 (NI·RM·M kit)", v: `|증감률| ≥ ${R.market.growth_pct}% · 비교 기간 ${fmtN(R.market.min_base)}대 이상 · 상한 없음` },
+      { k: "세그먼트 (APT·APT外·STO)", v: `|증감률| ≥ ${R.segment.growth_pct}% · 비교 기간 ${fmtN(R.segment.min_base)}대 이상 · 절대 증감 대수 순 지표당 ${R.segment.top}건` },
+      { k: "지역 (시도)", v: `|증감률| ≥ ${R.region.growth_pct}% · 비교 기간 ${fmtN(R.region.min_base)}대 이상 · 절대 증감 대수 순 지표당 ${R.region.top}건` },
+      { k: "제조사 점유율 (시장 전체)", v: `|점유율 변화| ≥ ${R.share.pp}%p · 양쪽 시장 각 ${fmtN(R.share.min_market)}대 이상 · 절대 %p 순 지표당 ${R.share.top}건 · ${R.exclude_makers.join("·")} 제외(분모에는 포함)` },
+      { k: "제조사 점유율 (세그먼트 안)", v: `|점유율 변화| ≥ ${R.share_segment.pp}%p · 양쪽 세그먼트 시장 각 ${fmtN(R.share_segment.min_market)}대 이상 · 절대 %p 순 지표당 ${R.share_segment.top}건` },
+      { k: "데이터 품질", v: `미상·확인 필요 비중 ≥ ${R.quality.share_pct}%, 분류 불가 ≥ ${R.quality.unclassified_pct}%(분모 = 분류 불가 포함 전체 설치 기록), 또는 비교 기간 대비 ${R.quality.rise_pp}%p 이상 상승` },
     ];
     el.innerHTML = `
       <div class="kpis">
-        ${kpi("기준을 넘은 신호", fmtN(res.summary.total), "건", `${esc(p.label)} vs ${esc(p.cmpLabel)}`)}
-        ${kpi("성장 신호", `<span class="up">${fmtN(res.summary.up)}</span>`, "건", "증가·M/S 상승")}
-        ${kpi("감소 신호", `<span class="down">${fmtN(res.summary.down)}</span>`, "건", "감소·M/S 하락")}
-        ${kpi("데이터 품질 경고", fmtN(res.summary.warn), "건", "미상·확인 필요·분류 불가 비중")}
-        ${kpi("기준 미달로 보류", fmtN(res.suppressed.small_base), "건", "비교 기간 표본이 기준 미만")}
+        ${kpi("표시 신호", fmtN(res.summary.shown), "건", `후보 ${fmtN(res.summary.candidates)} · 상한 제외 ${fmtN(res.summary.capped)}`)}
+        ${kpi("확정 증가·상승", `<span class="up">${fmtN(res.summary.up)}</span>`, "건", "잠정 제외")}
+        ${kpi("확정 감소·하락", `<span class="down">${fmtN(res.summary.down)}</span>`, "건", "잠정 제외")}
+        ${kpi("잠정 신호", fmtN(res.summary.provisional), "건", "당기·비교에 API 수집 월")}
+        ${kpi("데이터 품질 경고", fmtN(res.summary.warn), "건", "미상·확인 필요·분류 불가")}
+        ${kpi("표본 부족·보류", fmtN(res.suppressed.small_base + res.suppressed.held), "건", "비교 표본 기준 미만·부분 월")}
       </div>
+      <div class="card span-12"><div class="desc" style="margin:0">${esc(p.label)} vs ${esc(p.cmpLabel)} · ${esc(sigCountLine(res))} · 정렬: 구분 → 절대 증감 대수(점유율은 절대 %p) → 고정 키. 보합·참고·선택 제조사 고정은 건수에 넣지 않음</div></div>
+      ${pinned.length ? `<div class="card span-12"><h2>선택 제조사 · ${esc(DIMS.maker[S.maker])}</h2><div class="desc">기준 충족 건수·상한·정렬과 무관하게 따로 고정</div><ul class="sig-list two" id="sig-pinned">${pinned.map((s) => signalItem(s)).join("")}</ul></div>` : ""}
       ${groups.length ? groups.map(([c, a]) => `<div class="card span-${c === "quality" ? 12 : 6}"><h2>${esc(SIG_CAT[c])} ${demoTag}</h2><ul class="sig-list" id="sig-${c}">${a.map((s) => signalItem(s)).join("")}</ul></div>`).join("")
         : `<div class="card span-12"><div class="empty"><div class="big">기준을 넘은 변화가 없습니다</div>기간·비교 기준이나 필터를 바꿔 보세요.</div></div>`}
-      <div class="card span-7"><h2>보합 · 참고</h2><div class="desc">기준 안의 변화, 표본 부족, 선택 제조사 고정 항목, 비교 주의 사항</div>
+      <div class="card span-7"><h2>보합 · 참고</h2><div class="desc">기준 안의 변화, 표본 부족, 보류, 비교 주의 사항</div>
         ${rest.length ? `<ul class="sig-list" id="sig-rest">${rest.map((s) => signalItem(s)).join("")}</ul>` : `<div class="note">없음</div>`}</div>
-      <div class="card span-5"><h2>판정 규칙 (초안)</h2><div class="desc">규칙 ${esc(R.version)} · GPT 합의 전 기본값 · 숫자는 이 화면 필터와 같은 집계</div>
+      <div class="card span-5"><h2>판정 규칙</h2><div class="desc">규칙 ${esc(R.version)} · ${META.insight_rules ? "config/market_rules.json insight_rules" : "기본값(설정 없음)"}${R._rejected && R._rejected.length ? ` · <span class="calc-na">무시된 설정 ${esc(R._rejected.join(", "))}</span>` : ""}</div>
         ${tableHtml("tSigRules", [{ key: "k", label: "신호", left: true }, { key: "v", label: "기준", left: true, fmt: (v) => `<span style="white-space:normal;display:inline-block;max-width:320px">${esc(v)}</span>` }], RULE_ROWS)}
-        <div class="note">증감률 = 당기 ÷ ${esc(p.cmpLabel)} − 1 · M/S 분모 = 같은 필터의 시장 전체(제조사 선택과 무관, 기타·미상 포함) · M kit 제조사 = 설치 제조사 · 기준일 스냅샷 지표(운행·잠재·Service)는 스냅샷이 1개라 변화 신호에 넣지 않음</div></div>`;
-    CSV = { name: "market_signals", title: `Market Signals (규칙 ${R.version})`, rows: res.signals,
-      cols: [{ label: "구분", csv: (s) => SIG_CAT[s.cat] || s.cat }, { label: "방향", csv: (s) => ({ up: "성장", down: "감소", flat: "보합", warn: "경고", info: "참고" }[s.dir]) },
-        { label: "기준 초과", csv: (s) => (s.flagged ? "Y" : "N") }, { label: "제목", key: "title" }, { label: "문장", key: "text" },
-        { label: "당기(대 또는 %)", csv: sigVal }, { label: `${p.cmpLabel}(대 또는 %)`, csv: sigPrev },
-        { label: "증감(% 또는 %p)", csv: (s) => (s.delta === null || s.delta === undefined || Number.isNaN(s.delta) ? "" : (s.delta * 100).toFixed(2)) },
-        { label: "주의", csv: (s) => s.caution || "" }] };
+        <div class="note">경계값 포함 · 증감률 = 당기 ÷ ${esc(p.cmpLabel)} − 1 · 점유율 분모 = 같은 필터의 시장 전체(제조사 선택과 무관, 기타·미상 포함) · M kit 제조사 = 설치 제조사(키트 공급사·시공 사실은 확인 필요) · 당기 또는 비교에 API 수집 월이 있으면 잠정 · M kit 2019-03(부분 월)이 들어가면 M kit 신호 보류 · 운행·잠재·T kit·Service는 기준일 스냅샷이라 변화 신호 없음</div></div>`;
+    CSV = { name: "market_signals", title: `Market Signals (규칙 ${R.version}) · 전체 후보 중 표시 신호 + 보합·참고·선택 제조사 고정 (상한 제외 ${res.summary.capped}건은 포함 안 함)`, rows: res.signals,
+      cols: [{ label: "구분", csv: (s) => SIG_CAT[s.cat] || s.cat }, { label: "방향", csv: (s) => ({ up: "증가·상승", down: "감소·하락", flat: "보합", warn: "경고", info: "참고" }[s.dir]) },
+        { label: "표시(기준 초과)", csv: (s) => (s.flagged ? "Y" : "N") }, { label: "잠정", csv: (s) => (s.provisional ? "Y" : "N") }, { label: "선택 제조사 고정", csv: (s) => (s.pinned ? "Y" : "N") },
+        { label: "당기 기간", csv: () => p.label }, { label: "비교 기간", csv: () => p.cmpLabel },
+        { label: "제목", key: "title" }, { label: "문장", key: "text" },
+        { label: "당기(대 또는 %)", csv: sigVal }, { label: "비교(대 또는 %)", csv: sigPrev },
+        { label: "절대 변화(대)", csv: (s) => (s.diff === null || s.diff === undefined ? "" : s.diff) },
+        { label: "변화율(%) 또는 %p", csv: (s) => (s.delta === null || s.delta === undefined || Number.isNaN(s.delta) ? "" : (s.delta * 100).toFixed(2)) },
+        { label: "당기 분자", csv: (s) => csvNum(s.num) }, { label: "당기 분모", csv: (s) => csvNum(s.den) },
+        { label: "비교 분자", csv: (s) => csvNum(s.prevNum) }, { label: "비교 분모", csv: (s) => csvNum(s.prevDen) },
+        { label: "잠정·보류 사유", csv: (s) => (s.held ? s.text : s.caution || "") }] };
   }
 
   // ---------- 페이지: Data Explorer (미연동) ----------

@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 오후 5, Claude) · GPT V0.8 검토 반영
+- GPT `docs/V0.8_REVIEW.md` + `docs/DATA_CONTRACT.md` 수정본('V0.8 자동 인사이트 · Market Signals' 절) 채택. 임계값 수치는 그대로
+- 엔진(`src/insights.js`): 잠정 = 당기 또는 비교에 API 월, 확정 증가·감소 KPI와 잠정 건수 분리 · 선택 제조사 고정은 별도 카드(표시 집합·순서·건수·상한 불변, 상한 밖이면 "기준 충족 · 상한 밖") · 후보/표시/상한 제외 건수 · 정렬 구분 → 절대 대수(점유율은 절대 %p) → id · 품질 비중형/상승형 구분 · 덮어쓰기 값 검증
+- 화면(`app.js`): M kit 2019-03 부분 월이 당기·비교 어느 쪽에 있어도 보류, 자료 없는 지표 유형별 안내, 문안 대수 먼저·점유율 상승/하락, 분자/분모 줄, 근거 보기 = 화면 + 기간·비교·필터, CSV에 분자·분모·절대 변화·잠정·사유
+- 설정: `config/market_rules.json` `insight_rules`(단일 원천) → `scripts/insight_rules.py` 검증(틀리면 빌드 중단) → `build_html.py`가 `metadata.insight_rules`로 싣는다
+- 검증: test_insights.js(선택 고정 불변·잠정·보류·품질·설정 검증·동률 포함) ALL PASS, ui_signals.js(부분 월 4종·링크·CSV 열·잠정 포함) ALL MATCH, test_insight_rules.py ALL PASS, 기존 UI·serve·weekly 통과
+
 ## 현재 상태 (2026-12-15 저녁 2, Claude) · V0.8 자동 인사이트 (Market Signals)
 - 가이드북 Part 8/02·로드맵 V0.8: 규칙 기반(유료 AI 미사용) 증감률·M/S 변화·데이터 품질 신호. 큐브·metadata·기존 지표 값 불변
 - `src/insights.js` 규칙 엔진(`EMI_INSIGHTS.buildSignals`, Node 공용) + `app.js signalFacts()`(화면과 같은 필터·agg) → 새 메뉴 `Market Signals`(전체 목록·판정 규칙·CSV) + Overview 요약 카드 6건, 각 신호 "근거 보기" = 해당 화면·필터 이동

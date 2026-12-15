@@ -37,14 +37,16 @@
   // ---------- 상태 ----------
   // 건물용도별 물량 세그먼트 (V0.6·V0.7, 2026-12-14): APT / APT外 / STO 순서 + 확인 필요. 데이터에 bseg 차원이 없으면(DEMO·예전 JSON) 기존 건물용도 화면
   const HAS_SEG = !!(DIMS.bseg && DIMS.bseg.length);
+  // V0.6 (2026-12-15): 건물당 호기수 구간 차원 (STO 조건 분석). 없으면(예전 JSON) 필터·STO 조건 표를 숨긴다
+  const HAS_BU = !!(DIMS.bunits && DIMS.bunits.length);
   const FILTER_DIMS = [
-    ["region", "지역(시도)"], ["btype", "건물용도"]].concat(HAS_SEG ? [["bseg", "건물용도 세그먼트"]] : []).concat([["etype", "승강기 종류"],
+    ["region", "지역(시도)"], ["btype", "건물용도"]].concat(HAS_SEG ? [["bseg", "건물용도 세그먼트"]] : []).concat(HAS_BU ? [["bunits", "건물당 호기수"]] : []).concat([["etype", "승강기 종류"],
     ["speed", "정격속도(m/min)"], ["floors", "운행층수"], ["load", "적재하중"], ["age", "설치 경과연수"],
   ]);
   const lastYm = MONTHS[MONTHS.length - 1];
   const DEFAULT = {
     page: "overview", year: +lastYm.slice(0, 4), month: +lastYm.slice(5), mode: "YTD", compare: "yoy",
-    maker: null, region: null, btype: null, bseg: null, etype: null, speed: null, floors: null, load: null, age: null,
+    maker: null, region: null, btype: null, bseg: null, bunits: null, etype: null, speed: null, floors: null, load: null, age: null,
   };
   let S = Object.assign({}, DEFAULT);
   const local = { niSpec: "speed", niYear: "Y", niDrill: "btype", modSeg: "MOD", potOrigin: "ALL", btView: HAS_SEG ? "seg" : "btype", sort: {} };
@@ -113,12 +115,12 @@
   }
   // 이벤트 큐브 공통 필터(경과연수 제외), 설치 기반 큐브 필터(경과연수 포함)
   function evFlt(withMaker) {
-    const f = { region: S.region, btype: S.btype, bseg: S.bseg, etype: S.etype, speed: S.speed, floors: S.floors, load: S.load };
+    const f = { region: S.region, btype: S.btype, bseg: S.bseg, bunits: S.bunits, etype: S.etype, speed: S.speed, floors: S.floors, load: S.load };
     if (withMaker) f.maker = withMaker;
     return f;
   }
   function baseFlt(extra) {
-    return Object.assign({ status: STATUS_RUN, region: S.region, btype: S.btype, bseg: S.bseg, etype: S.etype, speed: S.speed,
+    return Object.assign({ status: STATUS_RUN, region: S.region, btype: S.btype, bseg: S.bseg, bunits: S.bunits, etype: S.etype, speed: S.speed,
       floors: S.floors, load: S.load, age: S.age }, extra || {});
   }
   // 세그먼트 정의 (2026-12-11 확정): NI / RM / MOD(M kit, T kit)
@@ -299,7 +301,7 @@
     ["mod", "RM·MOD Market", "RM 실적, MOD(M kit) 실적, T kit 추정과 잠재 시장"],
     ["service", "Service Market", "유지관리 시장 (기준일 스냅샷)"],
     ["competitor", "Competitor Analysis", "제조사별 점유율과 세그먼트 강점"],
-    ["segment", "Segment Analysis", "건물용도·사양·STO 조건 분석", "soon"],
+    ["segment", "Segment Analysis", "APT · APT外 · STO 세그먼트와 STO 조건 분석"].concat(HAS_SEG ? [] : ["soon"]),
     ["regional", "Regional Analysis", "시도·시군구 분포", "soon"],
     ["explorer", "Data Explorer", "원천·정제 데이터 조회"],
     ["datamgmt", "Data Management", "출처·기준일·품질 상태"],
@@ -1078,31 +1080,260 @@
         { label: "제조사 설치 기반", csv: (r) => csvNum(r.base) }, { label: "자사 관리 대수", csv: (r) => csvNum(r.own) }, { label: "자사 관리율(%)", csv: (r) => csvPct(r.ownRate) }] };
   }
 
+  // ---------- 페이지: Segment (V0.6 · APT / APT外 / STO와 STO 조건 분석) ----------
+  // 지표: 운행 대수(기준일 스냅샷) · NI · RM · M kit(월별 이벤트, 기간 필터) · RM·MOD 공통 잠재(기준일, 15~23년)
+  const SEG_METRICS = [["run", "운행 대수"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"], ["POT", "공통 잠재 15~23년"]];
+  const METRIC_BASIS = {
+    run: () => `기준일 ${META.data_as_of || ""} 운행중 · 기간 필터 미적용`,
+    NI: (p) => `${p.label} · 설치월`, RM: (p) => `${p.label} · 교체 설치월`,
+    MOD_M: (p) => `${p.label} · 첫 적격 수시검사월 · 제조사 = 설치 제조사`,
+    POT: () => `기준일 ${META.data_as_of || ""} · ${POT_SCOPE} · 적격 수시 미관측 15~23년 · 기간 필터 미적용`,
+  };
+  // metric 값을 group 열별 Map으로 (group = [] 이면 숫자). 기간 자료가 없으면 null
+  function metricAgg(metric, group, extra, months) {
+    if (metric === "run") return agg(BASE, { flt: baseFlt(extra), group });
+    if (metric === "POT") {
+      if (!MC) return null;
+      const g = agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.POT }, extra || {})), group: group.concat([POT_AGE]) });
+      if (!group.length) return POT_BANDS.reduce((a, k) => a + (g.get(k) || 0), 0);
+      const out = new Map();
+      g.forEach((v, key) => { const ps = String(key).split("|"); if (!POT_BANDS.includes(+ps[ps.length - 1])) return;
+        const k = ps.length === 2 ? +ps[0] : ps.slice(0, -1).join("|"); out.set(k, (out.get(k) || 0) + v); });
+      return out;
+    }
+    return group.length ? evBy([KIND[metric]], months, group, extra) : evSum([KIND[metric]], months, extra);
+  }
+  const STO_IDX = HAS_SEG ? DIMS.bseg.indexOf("STO") : -1;
+  // STO 확정 규칙 칸: 호기수 1대·2대 × 속도 60 이하·60 초과~105 이하
+  const BU_STO = HAS_BU ? [0, 1] : [];
+  const SP_STO = [DIMS.speed.indexOf("60 이하"), DIMS.speed.indexOf("60 초과~105 이하")];
+  // 사용자 조건(가정) 선택지: 구간 경계와 같은 값만 고를 수 있다
+  const SIM_UNITS = [["1", "1대", 1], ["2", "2대 (STO 규칙)", 2], ["4", "4대", 4], ["9", "9대", 9], ["all", "제한 없음", 99]];
+  const SIM_SPEEDS = [["60", "60 m/min", 1], ["105", "105 m/min (STO 규칙)", 2], ["150", "150 m/min", 3], ["240", "240 m/min", 4], ["all", "제한 없음", 5]];
+  const SIM_FLOORS = [["6", "6층", 1], ["15", "15층", 2], ["25", "25층", 3], ["all", "제한 없음", 6]];
+  function pageSegment(el) {
+    if (!HAS_SEG) { pageSoon(el, "segment"); return; }
+    const p = period();
+    const all = { bseg: null };
+    const focusSeg = S.bseg !== null ? S.bseg : STO_IDX;
+    const fsName = DIMS.bseg[focusSeg];
+    const cur = {}, prv = {}, tot = {}, totP = {};
+    SEG_METRICS.forEach(([m]) => {
+      cur[m] = metricAgg(m, ["bseg"], all, p.cur); tot[m] = metricAgg(m, [], all, p.cur);
+      if (["NI", "RM", "MOD_M"].includes(m)) { prv[m] = metricAgg(m, ["bseg"], all, p.cmp); totP[m] = metricAgg(m, [], all, p.cmp); }
+    });
+    const g = (m, b, src) => (src[m] === null || src[m] === undefined ? null : src[m].get(b) || 0);
+    const fm = focusMaker();
+    const fmNi = metricAgg("NI", [], { bseg: focusSeg, maker: fm }, p.cur), fmNiP = metricAgg("NI", [], { bseg: focusSeg, maker: fm }, p.cmp);
+    const fsNi = g("NI", focusSeg, cur), fsNiP = g("NI", focusSeg, prv);
+    const fmSh = share(fmNi, fsNi), fmShP = share(fmNiP, fsNiP);
+    const fsTag = S.bseg === null ? "STO" : `${fsName} (선택)`;
+    const sm = local.segMetric || "NI";
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi(`${fsTag} 운행 대수`, fmtN(g("run", focusSeg, cur)), "대", `운행 전체의 ${fmtPct(share(g("run", focusSeg, cur), tot.run))} · 기준일`)}
+        ${kpi(`${fsTag} NI · ${MODE_LABEL[S.mode]}`, fmtN(fsNi), "대", `NI 전체의 ${fmtPct(share(fsNi, tot.NI))} · ${p.cmpLabel} ${fmtYoY(growth(fsNi, fsNiP))}`)}
+        ${kpi(`${fsTag} RM · ${MODE_LABEL[S.mode]}`, fmtN(g("RM", focusSeg, cur)), "대", `RM 전체의 ${fmtPct(share(g("RM", focusSeg, cur), tot.RM))} · ${p.cmpLabel} ${fmtYoY(growth(g("RM", focusSeg, cur), g("RM", focusSeg, prv)))}`)}
+        ${kpi(`${fsTag} M kit · ${MODE_LABEL[S.mode]}`, fmtN(g("MOD_M", focusSeg, cur)), "대", `M kit 전체의 ${fmtPct(share(g("MOD_M", focusSeg, cur), tot.MOD_M))} · ${p.cmpLabel} ${fmtYoY(growth(g("MOD_M", focusSeg, cur), g("MOD_M", focusSeg, prv)))}`)}
+        ${kpi(`${fsTag} 공통 잠재 (15~23년)`, fmtN(g("POT", focusSeg, cur)), "대", `잠재 전체의 ${fmtPct(share(g("POT", focusSeg, cur), tot.POT))} · 기준일`)}
+        ${kpi(`${DIMS.maker[fm]} ${fsTag} NI M/S`, fmtPct(fmSh), "", `분모 = ${fsName} NI 전체 · ${p.cmpLabel} 대비 ${fmtPp(ppDiff(fmSh, fmShP))}`)}
+      </div>
+      <div class="card span-12"><h2>세그먼트별 시장 규모 ${demoTag}</h2>
+        <div class="desc">${p.label} vs ${p.cmpLabel} · 운행·잠재는 기준일 값 · 비중 분모 = 같은 필터의 지표 전체 · 세그먼트 필터는 이 표에 적용하지 않고 선택 행만 강조 · 행을 누르면 세그먼트 선택</div>
+        <div id="sgTable"></div><div class="note" id="sgCheck"></div><div class="note">${SEG_NOTE}</div></div>
+      ${HAS_BU ? `<div class="card span-6"><div class="card-head"><div><h2>STO 조건표 · 건물당 호기수 × 정격속도 ${demoTag}</h2>
+        <div class="desc">${METRIC_BASIS[local.stoMetric || "run"](p)} · 굵은 테두리 = STO 확정 규칙 칸(호기수 2대 이하 그리고 105 m/min 이하) · 칸을 누르면 그 조건으로 필터</div></div>
+        <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="stoMetric|${k}" class="${(local.stoMetric || "run") === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart tall" id="sgMatrix"></div><div class="note" id="sgMatrixCheck"></div>
+        <div class="note">호기수 = 같은 건물 주소(괄호 제외)의 제품 범위 내·폐지 아닌 스냅샷 대수. 과거 이벤트에도 기준일 스냅샷의 건물당 호기수를 적용합니다. API 월은 스냅샷에 없는 신규 ID를 더해 판정합니다. 같은 도로명 주소의 여러 동은 한 건물로 묶일 수 있습니다. · 속도 = 원천 m/s × 60 (단위 m/s 가정, 확인 필요) · 속도 미상·주소 없음은 STO 판정 불가(확인 필요 또는 용도 기준 APT/APT外)</div></div>
+      <div class="card span-6"><h2>사용자 조건 비교 (가정) ${demoTag}</h2>
+        <div class="card-head"><div><div class="desc">세그먼트 선택을 제외한 같은 필터에서 선택한 상한을 만족하는 대수와 STO 대수를 비교합니다. 경계값을 포함합니다. 사용자 조건 대수에서 주소 또는 속도 미상을 제외하고, 층수 상한을 선택하면 층수 미상도 제외합니다. 비중 분모는 같은 필터의 지표 전체입니다. STO 분류는 고정됩니다.</div></div>
+        <div class="tools"><button class="btn" data-dl="sgSim">CSV</button></div></div>
+        <div class="sim-form">
+          <label>건물당 호기수 ≤ <select data-sim="u">${SIM_UNITS.map(([k, l]) => `<option value="${k}" ${(local.simU || "2") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <label>정격속도 ≤ <select data-sim="s">${SIM_SPEEDS.map(([k, l]) => `<option value="${k}" ${(local.simS || "105") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <label>운행층수 ≤ <select data-sim="f">${SIM_FLOORS.map(([k, l]) => `<option value="${k}" ${(local.simF || "all") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        </div><div id="sgSim"></div></div>` : ""}
+      <div class="card span-7"><div class="card-head"><div><h2>세그먼트별 제조사 점유율 ${demoTag}</h2>
+        <div class="desc">${METRIC_BASIS[sm](p)} · 각 행의 합계 = 100% (기타·미상 포함, 분모 = 그 세그먼트 전체) · 오른쪽 수치 = 세그먼트 합계 · 누르면 세그먼트·제조사 선택</div></div>
+        <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="segMetric|${k}" class="${sm === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart" id="sgMaker"></div><div class="tools" style="justify-content:flex-end"><button class="btn" data-dl="sgMaker">세그먼트 × 제조사 CSV</button></div><div class="note" id="sgMakerCheck"></div></div>
+      <div class="card span-5"><div class="card-head"><div><h2>연도별 세그먼트 추이 ${demoTag}</h2>
+        <div class="desc">막대 = 세그먼트 누적 대수, 선 = ${fsName} 비중 · *는 자료가 일부 월만 있는 연도(같은 해 안 비교만 의미) · 세그먼트 필터 미적용</div></div>
+        <div class="tools"><div class="seg">${SEG_METRICS.filter(([k]) => ["NI", "RM", "MOD_M"].includes(k)).map(([k, l]) => `<button data-local="segTrend|${k}" class="${(local.segTrend || "NI") === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+        <div class="chart" id="sgTrend"></div><div class="note">과거 이벤트에도 기준일 스냅샷의 건물당 호기수를 적용합니다. API 월은 스냅샷에 없는 신규 ID를 더해 판정합니다. 같은 도로명 주소의 여러 동은 한 건물로 묶일 수 있습니다.</div></div>
+      <div class="card span-12"><h2>지역별 ${fsName} 비중 · 운행 대수 ${demoTag}</h2><div class="desc">기준일 운행중 · 막대 = 시도별 ${fsName} 대수, 선 = 그 시도 운행 대수 중 ${fsName} 비중 · 세그먼트 필터 미적용 · 막대를 누르면 지역 선택</div>
+        <div class="chart" id="sgRegion"></div></div>`;
+
+    // 1) 세그먼트 요약표
+    const rows = SEG_ORDER.map((b) => {
+      const r = { seg: DIMS.bseg[b], idx: b, _focus: S.bseg === b, _click: { bseg: b } };
+      SEG_METRICS.forEach(([m]) => { r[m] = g(m, b, cur); r[m + "Sh"] = share(r[m], tot[m]); });
+      ["NI", "RM", "MOD_M"].forEach((m) => (r[m + "Yoy"] = growth(r[m], g(m, b, prv))));
+      r.potRate = share(r.POT, r.run);
+      return r;
+    });
+    const total = { seg: "합계" };
+    SEG_METRICS.forEach(([m]) => { total[m] = tot[m]; total[m + "Sh"] = tot[m] === null ? null : tot[m] ? 1 : NaN; });
+    ["NI", "RM", "MOD_M"].forEach((m) => (total[m + "Yoy"] = growth(tot[m], totP[m])));
+    total.potRate = share(tot.POT, tot.run);
+    const cols = [
+      { key: "seg", label: "세그먼트", left: true, fmt: (v) => `<span class="swatch" style="background:${SEG_COLORS[v] || "#18232D"}"></span>${esc(v)}` },
+      { key: "run", label: "운행(대)", fmt: fmtN }, { key: "runSh", label: "운행 비중", fmt: (v) => fmtPct(v) },
+      { key: "NI", label: "NI(대)", fmt: fmtN }, { key: "NISh", label: "NI 비중", fmt: (v) => fmtPct(v) }, { key: "NIYoy", label: "NI 증감률", fmt: fmtYoY },
+      { key: "RM", label: "RM(대)", fmt: fmtN }, { key: "RMSh", label: "RM 비중", fmt: (v) => fmtPct(v) }, { key: "RMYoy", label: "RM 증감률", fmt: fmtYoY },
+      { key: "MOD_M", label: "M kit(대)", fmt: fmtN }, { key: "MOD_MSh", label: "M kit 비중", fmt: (v) => fmtPct(v) }, { key: "MOD_MYoy", label: "M kit 증감률", fmt: fmtYoY },
+      { key: "POT", label: "공통 잠재(대)", fmt: fmtN }, { key: "potRate", label: "잠재 / 운행", fmt: (v) => fmtPct(v) },
+    ];
+    document.getElementById("sgTable").innerHTML = tableHtml("tSeg", cols, rows, { total });
+    document.getElementById("sgCheck").innerHTML = "검산 · " + SEG_METRICS.map(([m, l]) => `${l}: ${cur[m] === null ? "기간 자료 없음 —" : segCheck(cur[m], tot[m])}`).join("<br>");
+    CSV = { name: "segment_summary", title: "세그먼트별 시장 규모 (APT / APT外 / STO / 확인 필요)", rows: rows.concat([total]),
+      cols: [{ label: "세그먼트", key: "seg" }].concat(cols.slice(1).map((c) => ({ label: c.label.replace("(대)", "(대)"),
+        csv: (r) => (/Sh$|Yoy$|Rate$/.test(c.key) ? csvPct(r[c.key]) : csvNum(r[c.key])) }))) };
+
+    // 2) STO 조건표 (호기수 × 속도)
+    if (HAS_BU) {
+      const mm = local.stoMetric || "run";
+      const mx = metricAgg(mm, ["bunits", "speed"], {}, p.cur);
+      const mTot = metricAgg(mm, [], {}, p.cur);
+      const data = []; let sum = 0;
+      DIMS.bunits.forEach((_, u) => DIMS.speed.forEach((_, s) => {
+        const v = mx ? mx.get(`${u}|${s}`) || 0 : null; if (v) sum += v;
+        const sto = BU_STO.includes(u) && SP_STO.includes(s);
+        data.push({ value: [s, u, v === null ? "-" : v], itemStyle: sto ? { borderColor: "#D08C3C", borderWidth: 3 } : undefined });
+      }));
+      const maxV = Math.max(1, ...data.map((d) => (d.value[2] === "-" ? 0 : d.value[2])));
+      document.getElementById("sgMatrixCheck").innerHTML = mx === null ? "선택 기간에 이 지표 자료가 없습니다 —" :
+        `검산 · 칸 합계 ${fmtN(sum)} ${sum === mTot ? "=" : "≠"} 같은 필터 전체 ${fmtN(mTot)}${sum === mTot ? "" : ' <span class="calc-na">불일치</span>'} · STO 규칙 칸 합계 ${fmtN(BU_STO.reduce((a, u) => a + SP_STO.reduce((x, s) => x + ((mx.get(`${u}|${s}`)) || 0), 0), 0))}대`;
+      chart("sgMatrix", {
+        tooltip: { formatter: (x) => `건물당 호기수 ${esc(DIMS.bunits[x.value[1]])} · 정격속도 ${esc(DIMS.speed[x.value[0]])}<br>${x.value[2] === "-" ? "데이터 없음" : tipN(x.value[2]) + " · 전체의 " + (mTot ? ((x.value[2] / mTot) * 100).toFixed(1) + "%" : "—")}` },
+        grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
+        xAxis: { type: "category", data: DIMS.speed.map((x) => x.replace(" 초과~", "~").replace(" 이하", "↓").replace(" 초과", "↑")), name: "정격속도(m/min)", nameLocation: "middle", nameGap: 30, axisLabel: { ...axisLabel, interval: 0 }, splitArea: { show: true } },
+        yAxis: { type: "category", data: DIMS.bunits, inverse: true, axisLabel: { color: "#18232D" } },
+        visualMap: { show: false, min: 0, max: maxV, inRange: { color: ["#F4F6F8", "#9FD3CE", "#007D75", "#123C3A"] } },
+        series: [{ type: "heatmap", data, label: { show: true, fontSize: 10.5, formatter: (x) => (x.value[2] === "-" ? "—" : x.value[2].toLocaleString("ko-KR")) } }],
+      }, (e) => setState({ bunits: e.value[1], speed: e.value[0] }));
+
+      // 3) 사용자 조건 비교
+      const su = SIM_UNITS.find((x) => x[0] === (local.simU || "2"))[2];
+      const ss = SIM_SPEEDS.find((x) => x[0] === (local.simS || "105"))[2];
+      const sf = SIM_FLOORS.find((x) => x[0] === (local.simF || "all"))[2];
+      const BU_MAX = [1, 2, 4, 9, 99];
+      const okU = (u) => u < DIMS.bunits.length - 1 && BU_MAX[u] <= su;
+      const okS = (s) => s < 5 && s < ss;
+      const okF = (f) => sf === 6 || (f < 5 && f < sf);
+      const simRows = SEG_METRICS.map(([m, l]) => {
+        const gm = metricAgg(m, ["bunits", "speed", "floors"], all, p.cur);
+        let v = null;
+        if (gm) { v = 0; gm.forEach((n, key) => { const [u, s, f] = key.split("|").map(Number); if (okU(u) && okS(s) && okF(f)) v += n; }); }
+        const sto = metricAgg(m, [], { bseg: STO_IDX }, p.cur);
+        const t = metricAgg(m, [], all, p.cur);
+        return { m: l, sim: v, simSh: share(v, t), sto, stoSh: share(sto, t), diff: v === null || sto === null ? null : v - sto, tot: t };
+      });
+      document.getElementById("sgSim").innerHTML = tableHtml("tSim", [
+        { key: "m", label: "지표", left: true }, { key: "sim", label: "사용자 조건(대)", fmt: fmtN }, { key: "simSh", label: "비중", fmt: (v) => fmtPct(v) },
+        { key: "sto", label: "STO 규칙(대)", fmt: fmtN }, { key: "stoSh", label: "비중", fmt: (v) => fmtPct(v) },
+        { key: "diff", label: "차이(대)", fmt: (v) => (v === null ? NA : (v > 0 ? "+" : "") + v.toLocaleString("ko-KR")) },
+      ], simRows) + `<div class="note">비중 분모 = 같은 필터의 지표 전체 · 사용자 조건 = 호기수 ≤ ${SIM_UNITS.find((x) => x[2] === su)[1].replace(" (STO 규칙)", "")}, 속도 ≤ ${SIM_SPEEDS.find((x) => x[2] === ss)[1].replace(" (STO 규칙)", "")}, 층수 ≤ ${SIM_FLOORS.find((x) => x[2] === sf)[1]} · 운행·잠재는 기준일, NI·RM·M kit는 ${esc(p.label)}</div>`;
+      EXTRA_CSV.sgSim = { name: "sto_condition_compare", title: "사용자 조건(가정) vs STO 규칙", rows: simRows,
+        cols: [{ label: "지표", key: "m" }, { label: "사용자 조건(대)", csv: (r) => csvNum(r.sim) }, { label: "사용자 조건 비중(%)", csv: (r) => csvPct(r.simSh) },
+          { label: "STO 규칙(대)", csv: (r) => csvNum(r.sto) }, { label: "STO 비중(%)", csv: (r) => csvPct(r.stoSh) }, { label: "전체(대)", csv: (r) => csvNum(r.tot) }] };
+    }
+
+    // 4) 세그먼트별 제조사 점유율 (100% 막대)
+    const mk = metricAgg(sm, ["bseg", "maker"], all, p.cur);
+    const segRows = SEG_ORDER.slice();
+    if (!mk) { document.getElementById("sgMaker").innerHTML = `<div class="empty">선택한 기간에 이 지표 자료가 없습니다</div>`; }
+    else {
+      const sTot = new Map(segRows.map((b) => [b, DIMS.maker.reduce((a, _, m) => a + (mk.get(`${b}|${m}`) || 0), 0)]));
+      document.getElementById("sgMakerCheck").innerHTML = `검산 · ${segCheck(sTot, metricAgg(sm, [], all, p.cur))} · 각 세그먼트 = Top ${DIMS.maker.length - 2} + 기타 + 미상`;
+      chart("sgMaker", {
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (arr) => { const b = segRows[arr[0].dataIndex]; const t = sTot.get(b) || 0;
+          return `<b>${esc(DIMS.bseg[b])}</b> · ${tipN(t)}<br>` + arr.filter((a) => a.data && a.data.n).map((a) => `${a.marker}${esc(a.seriesName)} ${tipN(a.data.n)} · ${a.value.toFixed(1)}%`).join("<br>"); } },
+        legend: { top: 0, type: "scroll" },
+        grid: { left: 8, right: 80, top: 36, bottom: 8, containLabel: true },
+        xAxis: { type: "value", max: 100, axisLabel: { ...axisLabel, formatter: "{value}%" }, splitLine },
+        yAxis: { type: "category", data: segRows.map((b) => DIMS.bseg[b]), inverse: true, axisLabel: { color: "#18232D", fontSize: 12 } },
+        series: DIMS.maker.map((name, m) => ({ name, type: "bar", stack: "s", barMaxWidth: 28,
+          itemStyle: { color: mkColor(name), opacity: S.maker === null || S.maker === m ? 1 : 0.35 },
+          data: segRows.map((b) => { const n = mk.get(`${b}|${m}`) || 0; const t = sTot.get(b) || 0; return { value: t ? (n / t) * 100 : 0, n }; }),
+          label: m === DIMS.maker.length - 1 ? { show: true, position: "right", color: "#18232D", fontSize: 11, formatter: (x) => (sTot.get(segRows[x.dataIndex]) || 0).toLocaleString("ko-KR") + "대" } : undefined })),
+      }, (e) => setState({ bseg: segRows[e.dataIndex], maker: e.seriesIndex }));
+      EXTRA_CSV.sgMaker = { name: `segment_maker_${sm}`, title: `세그먼트별 제조사 점유율 · ${SEG_METRICS.find((x) => x[0] === sm)[1]}`,
+        rows: segRows.flatMap((b) => DIMS.maker.map((name, m) => ({ seg: DIMS.bseg[b], maker: name, n: mk.get(`${b}|${m}`) || 0, sh: share(mk.get(`${b}|${m}`) || 0, sTot.get(b) || 0) }))),
+        cols: [{ label: "세그먼트", key: "seg" }, { label: "제조사", key: "maker" }, { label: "대수", csv: (r) => r.n }, { label: "세그먼트 내 점유율(%)", csv: (r) => csvPct(r.sh) }] };
+    }
+
+    // 5) 연도별 추이
+    const tk = local.segTrend || "NI";
+    const years = [...new Set(MONTHS.map((m) => m.slice(0, 4)))];
+    const yr = years.map((y) => {
+      const idx = MONTHS.map((m, i) => (m.startsWith(y) && covered(KIND[tk], i) ? i : -1)).filter((i) => i >= 0);
+      return { y, idx, partial: idx.length > 0 && idx.length < 12, m: idx.length ? agg(EV, { flt: Object.assign(evFlt(), all), ym: idx, kind: [KIND[tk]], group: ["bseg"] }) : null };
+    }).filter((r) => r.idx.length);
+    chart("sgTrend", {
+      tooltip: { trigger: "axis", formatter: (arr) => { const r = yr[arr[0].dataIndex]; const t = SEG_ORDER.reduce((a, b) => a + (r.m.get(b) || 0), 0);
+        return `<b>${r.y}${r.partial ? ` (${MONTHS[r.idx[0]].slice(5)}~${MONTHS[r.idx[r.idx.length - 1]].slice(5)}월)` : ""}</b> · 합계 ${tipN(t)}<br>` + SEG_ORDER.map((b) => `${esc(DIMS.bseg[b])} ${tipN(r.m.get(b) || 0)} · ${t ? (((r.m.get(b) || 0) / t) * 100).toFixed(1) + "%" : "—"}`).join("<br>"); } },
+      legend: { top: 0 },
+      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: yr.map((r) => r.y.slice(2) + (r.partial ? "*" : "")), axisLabel },
+      yAxis: [{ type: "value", axisLabel, splitLine }, { type: "value", axisLabel: { ...axisLabel, formatter: "{value}%" }, splitLine: { show: false } }],
+      series: SEG_ORDER.map((b) => ({ name: DIMS.bseg[b], type: "bar", stack: "y", barMaxWidth: 26, itemStyle: { color: SEG_COLORS[DIMS.bseg[b]] },
+        data: yr.map((r) => r.m.get(b) || 0) })).concat([{ name: `${fsName} 비중`, type: "line", yAxisIndex: 1, symbolSize: 5, itemStyle: { color: "#E8590C" },
+        data: yr.map((r) => { const t = SEG_ORDER.reduce((a, b) => a + (r.m.get(b) || 0), 0); return t ? +(((r.m.get(focusSeg) || 0) / t) * 100).toFixed(1) : null; }) }]),
+    });
+
+    // 6) 지역별 선택 세그먼트 비중 (운행 기준)
+    const rg = agg(BASE, { flt: baseFlt(all), group: ["region", "bseg"] });
+    const rRows = DIMS.region.map((n, r) => { const t = SEG_ORDER.reduce((a, b) => a + (rg.get(`${r}|${b}`) || 0), 0); const v = rg.get(`${r}|${focusSeg}`) || 0;
+      return { n, r, v, t, sh: t ? (v / t) * 100 : null }; }).filter((x) => x.t > 0).sort((a, b) => b.v - a.v);
+    chart("sgRegion", {
+      tooltip: { trigger: "axis", formatter: (arr) => { const x = rRows[arr[0].dataIndex]; return `<b>${esc(x.n)}</b><br>${esc(fsName)} ${tipN(x.v)} / 운행 ${tipN(x.t)} · ${x.sh === null ? "계산 불가" : x.sh.toFixed(1) + "%"}`; } },
+      legend: { top: 0 },
+      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: rRows.map((x) => x.n), axisLabel: { ...axisLabel, interval: 0 } },
+      yAxis: [{ type: "value", axisLabel, splitLine }, { type: "value", axisLabel: { ...axisLabel, formatter: "{value}%" }, splitLine: { show: false } }],
+      series: [{ name: `${fsName} 운행 대수`, type: "bar", barMaxWidth: 26, itemStyle: { color: SEG_COLORS[fsName] || "#007D75" }, data: rRows.map((x) => ({ value: x.v, itemStyle: { color: SEG_COLORS[fsName] || "#007D75", opacity: S.region === null || S.region === x.r ? 1 : 0.4 } })) },
+        { name: `${fsName} 비중`, type: "line", yAxisIndex: 1, symbolSize: 5, itemStyle: { color: "#123C3A" }, data: rRows.map((x) => (x.sh === null ? null : +x.sh.toFixed(1))) }],
+    }, (e) => setState({ region: rRows[e.dataIndex].r }));
+  }
+
   // ---------- 페이지: Competitor ----------
   function pageCompetitor(el) {
     const p = period();
+    const cpm = local.cpMetric || "NI";
     const ni = makerRows([KIND.NI], p);
     const rmR = makerRows([KIND.RM], p);
     const mod = makerRows(MOD_KINDS, p);
     const baseMk = agg(BASE, { flt: baseFlt(), group: ["maker"] });
     const run = agg(BASE, { flt: baseFlt() });
     const btMk = evBy([KIND.NI], p.cur, ["btype", "maker"]) || new Map();
-    const btTot = evBy([KIND.NI], p.cur, ["btype"]) || new Map();
+    const potMk = metricAgg("POT", ["maker"], {}, p.cur), potT = metricAgg("POT", [], {}, p.cur);
     const rows = DIMS.maker.map((name, i) => {
       let bestBt = null, bestV = -1;
       DIMS.btype.forEach((_, b) => { const v = btMk.get(`${b}|${i}`) || 0; if (v > bestV) { bestV = v; bestBt = b; } });
       return { maker: name, idx: i, ni: ni.rows[i].cur, niShare: ni.rows[i].share, niDpp: ni.rows[i].dpp, niYoy: ni.rows[i].yoy,
-        rm: rmR.rows[i].cur, rmShare: rmR.rows[i].share, mod: mod.rows[i].cur, modShare: mod.rows[i].share, baseShare: share(baseMk.get(i) || 0, run),
+        rm: rmR.rows[i].cur, rmShare: rmR.rows[i].share, mod: mod.rows[i].cur, modShare: mod.rows[i].share, baseShare: share(baseMk.get(i) || 0, run), base: baseMk.get(i) || 0,
+        pot: potMk ? potMk.get(i) || 0 : null, potShare: potMk ? share(potMk.get(i) || 0, potT) : null,
         main: bestV > 0 ? DIMS.btype[bestBt] : "—", _focus: S.maker === i, _click: { maker: i } };
     }).sort((a, b) => (b.ni || 0) - (a.ni || 0));
     rows.forEach((r, k) => (r.rank = k + 1));
+    // V0.6 정의 초안: 합계 = Top 8 + 기타 + 미상 = 같은 필터의 시장 전체 (제조사 선택과 무관)
+    const cpSum = (k) => (rows.some((r) => r[k] === null) ? null : rows.reduce((a, r) => a + (r[k] || 0), 0));
+    const cpTotal = { rank: "", maker: "합계", ni: ni.curT, niShare: ni.curT === null ? null : ni.curT ? 1 : NaN, niYoy: growth(ni.curT, ni.prvT), niDpp: null,
+      rm: rmR.curT, rmShare: rmR.curT === null ? null : rmR.curT ? 1 : NaN, mod: mod.curT, modShare: mod.curT === null ? null : mod.curT ? 1 : NaN,
+      base: run, baseShare: run ? 1 : NaN, pot: potT, potShare: potT === null ? null : potT ? 1 : NaN, main: "" };
+    const cpChk = [["NI", "ni", ni.curT], ["RM", "rm", rmR.curT], [MOD_NAME, "mod", mod.curT], ["운행", "base", run], ["공통 잠재", "pot", potT]].map(([l, k, t]) => {
+      const sm = cpSum(k); return sm === null || t === null ? `${l} —` : sm === t ? `${l} ${fmtN(t)} 일치` : `<span class="calc-na">${l} 합계 ${fmtN(sm)} ≠ 전체 ${fmtN(t)}</span>`; }).join(" · ");
     el.innerHTML = `
-      <div class="card span-12"><h2>제조사 순위 ${demoTag}</h2><div class="desc">${p.label} · NI 실적 순 · 점유율 분모는 각 시장 전체 · 행을 누르면 제조사 선택 · "미상"은 제조사명 미확인 건</div>
-        <div id="cpTable"></div></div>
-      <div class="card span-7"><div class="card-head"><div><h2>건물용도 × 제조사 NI 점유율 ${demoTag}</h2><div class="desc">${p.label} · 각 행(${SEG_VIEW() ? "세그먼트" : "건물용도"})의 합계 = 100%${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div></div>
-        <div class="tools">${segBtn()}</div></div>
+      <div class="card span-12"><h2>제조사 순위 ${demoTag}</h2><div class="desc">${p.label} · NI 실적 순 · 점유율 분모 = 각 지표의 같은 필터 시장 전체(제조사 선택과 무관, 기타·미상 포함) · 행을 누르면 제조사 선택 · "미상"은 제조사명 미확인 건 · 익명 제조사 표기는 원천 그대로</div>
+        <div id="cpTable"></div>
+        <div class="note">지표 기준 · NI·RM은 설치월 기준${API_ON ? `이며 ${API_RANGE}은 설치정보 API 수집분입니다` : "입니다"}. M kit는 현 설치 주기의 첫 적격 수시검사 관측월 기준${IAPI_ON ? `이며 ${API_RANGE}은 안전검사이력 API 수집분입니다` : "입니다"}. 운행과 만 15~23년 공통 잠재는 설치 스냅샷 기준일(${META.data_as_of || ""}) 현재 대수입니다. 월별 제공 범위 밖은 ‘—’로 표시합니다.<br>M kit의 제조사 집계는 승강기 설치 제조사 기준입니다. 키트 공급사는 확인 필요입니다. · 공통 잠재 구성비 = 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율</div>
+        <div class="note" id="cpTotCheck">검산 (Top ${DIMS.maker.length - 2} + 기타 + 미상 = 전체): ${cpChk}</div></div>
+      <div class="card span-12"><div class="card-head"><div><h2>건물용도 × 제조사 ${SEG_METRICS.find((x) => x[0] === cpm)[1]} 점유율 ${demoTag}</h2><div class="desc">${METRIC_BASIS[cpm](p)} · 각 행(${SEG_VIEW() ? "세그먼트" : "건물용도"})의 합계 = 100%${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div></div>
+        <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="cpMetric|${k}" class="${cpm === k ? "on" : ""}">${l}</button>`).join("")}</div> ${segBtn()}</div></div>
         <div class="chart ${SEG_VIEW() ? "" : "tall"}" id="cpHeat"></div>${SEG_VIEW() ? `<div class="note" id="cpSegCheck"></div>` : ""}</div>
-      <div class="card span-5"><h2>분기별 NI 점유율 추이 ${demoTag}</h2><div class="desc">최근 8개 분기 · 주요 4개사 · *는 자료가 일부 월만 있는 분기</div>
+      <div class="card span-12"><h2>분기별 NI 점유율 추이 ${demoTag}</h2><div class="desc">최근 8개 분기 · 주요 4개사 · *는 자료가 일부 월만 있는 분기</div>
         <div class="chart tall" id="cpTrend"></div></div>
       ${HAS_SEG && MC ? `<div class="card span-12"><h2>건물용도 세그먼트별 잠재 RM·MOD × 설치 제조사 ${demoTag}</h2>
         <div class="desc">기준일 운행중 · ${POT_SCOPE} · ${POT_V2 ? "RM·MOD 공통 잠재 15~23년(적격 수시 미관측)" : "잠재 추정 15~23년차(공개 이력 수시 미관측)"} · 막대 = 설치 제조사 누적, 오른쪽 수치 = 세그먼트 잠재 합계 · ${POT_V2 ? "24년 이상 RM 전용 잠재는 넣지 않음" : "T kit 추정(24년 이상)은 잠재 제외라 넣지 않음"} · 누르면 세그먼트·제조사 필터</div>
@@ -1114,27 +1345,30 @@
       { key: "niDpp", label: "M/S 증감", fmt: fmtPp }, { key: "niYoy", label: "NI 증감률", fmt: fmtYoY },
       { key: "rm", label: "RM(대)", fmt: fmtN }, { key: "rmShare", label: "RM M/S", fmt: (v) => fmtPct(v) },
       { key: "mod", label: `${MOD_NAME}(대)`, fmt: fmtN }, { key: "modShare", label: `${MOD_NAME} M/S`, fmt: (v) => fmtPct(v) },
-      { key: "baseShare", label: "운행 기반 M/S", fmt: (v) => fmtPct(v) }, { key: "main", label: "주력 건물용도", left: true },
+      { key: "baseShare", label: "운행 기반 M/S", fmt: (v) => fmtPct(v) },
+      { key: "pot", label: "공통 잠재(대)", fmt: fmtN }, { key: "potShare", label: "공통 잠재 구성비", fmt: (v) => fmtPct(v) },
+      { key: "main", label: "주력 건물용도", left: true },
     ];
     // 순위 열은 좌측 정렬 대신 숫자
-    document.getElementById("cpTable").innerHTML = tableHtml("tCp", cols, rows);
-    CSV = { name: "competitor_ranking", title: "제조사 순위", rows,
+    document.getElementById("cpTable").innerHTML = tableHtml("tCp", cols, rows, { total: cpTotal });
+    CSV = { name: "competitor_ranking", title: "제조사 순위", rows: rows.concat([cpTotal]),
       cols: [{ label: "순위", key: "rank" }, { label: "제조사", key: "maker" }, { label: "NI(대)", csv: (r) => csvNum(r.ni) },
         { label: "NI M/S(%)", csv: (r) => csvPct(r.niShare) }, { label: "NI M/S 증감(%p)", csv: (r) => csvPct(r.niDpp) },
         { label: "NI 증감률(%)", csv: (r) => csvPct(r.niYoy) }, { label: "RM(대)", csv: (r) => csvNum(r.rm) }, { label: "RM M/S(%)", csv: (r) => csvPct(r.rmShare) }, { label: `${MOD_NAME}(대)`, csv: (r) => csvNum(r.mod) },
-        { label: `${MOD_NAME} M/S(%)`, csv: (r) => csvPct(r.modShare) }, { label: "운행 기반 M/S(%)", csv: (r) => csvPct(r.baseShare) }, { label: "주력 건물용도", key: "main" }] };
+        { label: `${MOD_NAME} M/S(%)`, csv: (r) => csvPct(r.modShare) }, { label: "운행 기반 M/S(%)", csv: (r) => csvPct(r.baseShare) },
+        { label: "운행(대)", csv: (r) => csvNum(r.base) }, { label: "공통 잠재(대)", csv: (r) => csvNum(r.pot) }, { label: "공통 잠재 구성비(%) · 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율", csv: (r) => csvPct(r.potShare) }, { label: "주력 건물용도", key: "main" }] };
 
     const hdim = SEG_VIEW() ? "bseg" : "btype";
-    const hMk = hdim === "btype" ? btMk : evBy([KIND.NI], p.cur, ["bseg", "maker"]) || new Map();
-    const hTot = hdim === "btype" ? btTot : evBy([KIND.NI], p.cur, ["bseg"]) || new Map();
+    const hMk = metricAgg(cpm, [hdim, "maker"], {}, p.cur) || new Map();
+    const hTot = metricAgg(cpm, [hdim], {}, p.cur) || new Map();
     const heat = [];
     DIMS[hdim].forEach((_, b) => DIMS.maker.forEach((_, m) => {
       const t = hTot.get(b) || 0; const v = hMk.get(`${b}|${m}`) || 0;
       heat.push([m, b, t ? +(v / t * 100).toFixed(1) : "-"]);
     }));
-    if (hdim === "bseg") document.getElementById("cpSegCheck").innerHTML = `검산 (${p.label} NI): ${segCheck(evBy([KIND.NI], p.cur, ["bseg"]), evSum([KIND.NI], p.cur))}`;
+    if (hdim === "bseg") document.getElementById("cpSegCheck").innerHTML = `검산 (${METRIC_BASIS[cpm](p)}): ${segCheck(metricAgg(cpm, ["bseg"], {}, p.cur), metricAgg(cpm, [], {}, p.cur))}`;
     chart("cpHeat", {
-      tooltip: { formatter: (x) => `${DIMS[hdim][x.value[1]]} · ${DIMS.maker[x.value[0]]}<br>${x.value[2] === "-" ? "계산 불가 (해당 용도 NI 0대)" : x.value[2] + "% · " + tipN(hMk.get(`${x.value[1]}|${x.value[0]}`) || 0) + " / " + tipN(hTot.get(x.value[1]) || 0)}` },
+      tooltip: { formatter: (x) => `${DIMS[hdim][x.value[1]]} · ${DIMS.maker[x.value[0]]}<br>${x.value[2] === "-" ? "계산 불가 (해당 용도 0대 또는 기간 자료 없음)" : x.value[2] + "% · " + tipN(hMk.get(`${x.value[1]}|${x.value[0]}`) || 0) + " / " + tipN(hTot.get(x.value[1]) || 0)}` },
       grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
       xAxis: { type: "category", data: DIMS.maker, axisLabel: { ...axisLabel, interval: 0, rotate: 30 }, splitArea: { show: true } },
       yAxis: { type: "category", data: DIMS[hdim], axisLabel: { color: "#18232D" }, inverse: true },
@@ -1289,7 +1523,7 @@
 
   // ---------- 렌더링 ----------
   const RENDER = { overview: pageOverview, ni: pageNi, mod: pageMod, service: pageService, competitor: pageCompetitor,
-    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: (el) => pageSoon(el, "segment"), regional: (el) => pageSoon(el, "regional") };
+    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: (el) => pageSoon(el, "regional") };
 
   function render() {
     charts.splice(0).forEach((c) => c.dispose());
@@ -1312,6 +1546,7 @@
 
   // ---------- 이벤트 ----------
   document.addEventListener("change", (e) => {
+    if (e.target.dataset && e.target.dataset.sim) { local["sim" + e.target.dataset.sim.toUpperCase()] = e.target.value; render(); return; }
     const k = e.target.dataset && e.target.dataset.key;
     if (!k) return;
     const v = e.target.value;
@@ -1322,7 +1557,7 @@
     setState({ [k]: val });
   });
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
+    const t = e.target.closest("[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
     if (!t) return;
     if (t.matches("nav a")) { e.preventDefault(); location.hash = t.dataset.page; document.getElementById("sidebar").classList.remove("open"); return; }
     if (t.id === "menuToggle") { document.getElementById("sidebar").classList.toggle("open"); return; }
@@ -1336,6 +1571,7 @@
     if (t.dataset.modseg) { local.modSeg = t.dataset.modseg; render(); return; }
     if (t.dataset.potorigin) { local.potOrigin = t.dataset.potorigin; render(); return; }
     if (t.dataset.btview) { local.btView = t.dataset.btview; render(); return; }
+    if (t.dataset.local) { const [k, v] = t.dataset.local.split("|"); local[k] = v; render(); return; }
     if (t.dataset.sort) {
       const [id, key] = t.dataset.sort.split("|"); const cur = local.sort[id];
       local.sort[id] = cur && cur.key === key ? { key, asc: !cur.asc } : { key, asc: false }; render(); return;

@@ -37,6 +37,9 @@ from datetime import date, datetime, timezone
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import api_layer  # noqa: E402  V0.7 API 월 계산 (PC 증분 계산과 공용)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = os.path.join(ROOT, "config")
 
@@ -246,7 +249,7 @@ def age_band(age):
 
 
 # ---------- 메인 ----------
-def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scope="project", api_install=None, api_end=None, api_inspect=None):
+def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scope="project", api_install=None, api_end=None, api_inspect=None, export_ref=None):
     Q = {}
     as_of_ts = pd.Timestamp(as_of)
 
@@ -612,31 +615,37 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     Q["event_dedup_removed"] = pre - len(ev)
     attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]]
     ev = ev.join(attrs, on="_id")
+    # ---- V0.7 API 월: api_layer (PC 증분 계산과 같은 코드) ----
+    snap_months = [m for m in months if m <= str(cov_end.date())[:7]]
+    n_lab0 = {"region": len(region_l), "btype": len(btype_l), "etype": len(etype_l)}
+    ref_ctx = {"as_of": str(as_of_ts.date()), "ev_last": ev_months[-1], "mkit_from": Q["mkit_from"], "event_period": Q["event_period"]}
+    ref = None
+    if api_end_ts is not None or export_ref:
+        Vf = V.drop_duplicates("_id")
+        cnt_ids = bctx[1]
+        units = {}
+        ref_rows = []
+        for t in zip(Vf["_id"], Vf["_origin"], Vf["_inst"], Vf["_hocc"], *[Vf[c] for c in ("_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu")]):
+            i, o, ins, h = t[0], int(t[1]), (None if pd.isna(t[2]) else t[2].date()), (None if pd.isna(t[3]) else t[3].date())
+            at = [int(x) for x in t[4:]]
+            units[i] = {"origin": o, "inst": ins, "hocc": h, "cnt": i in cnt_ids, **dict(zip(api_layer.ATTR_COLS, at))}
+            ref_rows.append([i, o, ins or "", h or "", int(i in cnt_ids)] + at)
+        ref = api_layer.Ref(units, {str(k): int(v) for k, v in bctx[0].items()}, {})
     api_info = None
+    api_ev = None
     if api_end_ts is not None:
-        api_ev, api_info = api_install_events(api_install, as_of_ts, api_end_ts, scope, makers, region_l, btype_l, etype_l, Q, bctx)
-        mk_info = None
-        if api_inspect:
-            mk_ev, mk_info = api_mkit_events(api_inspect, as_of_ts, api_end_ts, scope, V, api_ev, attrs)
-            api_ev = pd.concat([api_ev, mk_ev], ignore_index=True)
-            pre_n = len(api_ev)
-            dup = api_ev[api_ev.duplicated(["_id", "ym"], keep=False)]
-            mk_info["same_month_overlaps"] = dup.groupby(["_id", "ym"])["kind"].apply(lambda x: "+".join(sorted(x))).value_counts().to_dict()
-            api_ev = api_ev.sort_values("_p").drop_duplicates(["_id", "ym", "kind"], keep="first")
-            mk_info["dedup_removed"] = int(pre_n - len(api_ev))
-            mk_info["monthly_final"] = {ym: int(((api_ev["ym"] == ym) & (api_ev["kind"] == "MOD_M")).sum()) for ym in api_info["months"]}
-            for k in ("NI", "RM", "UNCLASSIFIED"):
-                api_info[k + "_after_mkit_dedup"] = int((api_ev["kind"] == k).sum())
-            api_info["monthly_after_mkit_dedup"] = {ym: {k: int(((api_ev["ym"] == ym) & (api_ev["kind"] == k)).sum()) for k in ("NI", "RM", "UNCLASSIFIED", "MOD_M")} for ym in api_info["months"]}
-            api_info["inspect_mkit"] = mk_info
+        labels = {"maker": makers, "region": region_l, "btype": btype_l, "etype": etype_l}
+        ev_list, api_info = api_layer.combine(ref, api_install, api_inspect or [], as_of_ts.date(), api_end_ts.date(), scope, labels, api_layer.Mappings())
+        api_info["api_end"] = str(api_end_ts.date())
+        Q["api_install_rows"] = api_info["rows_in_files"]
+        api_ev = pd.DataFrame(ev_list).rename(columns={c: "_" + c for c in api_layer.ATTR_COLS})
+        api_ev = api_ev.rename(columns={"_mk": "_mk", "_rg": "_rg", "_bt": "_bt", "_et": "_et", "_bs": "_bs", "_bu": "_bu"})
+        api_ev["_p"] = api_ev["kind"].map(PRECEDENCE)
         ev = pd.concat([ev, api_ev], ignore_index=True)
     ev["_ym"] = ev["ym"].map({m: i for i, m in enumerate(months)})
     ev["_kind"] = ev["kind"].map({k: i for i, k in enumerate(KINDS)})
     ecols = {"ym": "_ym", "kind": "_kind", "maker": "_mk", "region": "_rg", "btype": "_bt", "etype": "_et",
              "speed": "_speed", "floors": "_floors", "load": "_load", "bseg": "_bs", "bunits": "_bu"}
-    if api_info is not None:
-        api_ids = ev.loc[ev["ym"] > str(as_of_ts.date())[:7], "_id"]
-        api_info["linked_to_snapshot_rows"] = int(api_ids.isin(set(inst.loc[has_id, "_id"])).sum())
     eg = ev.groupby(list(ecols.values()), sort=True).size().reset_index(name="n")
     events_cube = to_cube(eg, list(ecols.keys()), list(ecols.values()))
 
@@ -752,7 +761,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     }
 
     # ---- 건물용도별 물량 세그먼트 대조 (V0.6·V0.7, 2026-12-14) ----
-    seg_summary = segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev if api_end_ts is not None else None)
+    seg_summary = segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev)
 
     # ---- V0.5 Service: 기준일 유지관리 대수 (2026-12-14) ----
     svc_summary = service_summary(inst, run, c, maints, as_of_ts)
@@ -788,33 +797,23 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     }
 
     # ---- metadata ----
-    api_range = (api_info['months'][0] if api_info['months'][0] == api_info['months'][-1] else f"{api_info['months'][0]}~{api_info['months'][-1]}") if api_info else ""
-    api_note = (f" · {api_range}은 설치정보 API 수집분(자료생성일자 {api_info['query_range'][0]}~{api_info['query_range'][1]}, "
-                f"창별 행 합계 = totalCount, 설치일자 월). API 월의 '확정'은 현재 빌드에서 수집·검증을 마쳤다는 뜻이며 늦은 등록·하반기 스냅샷 대조로 바뀔 수 있음. 스냅샷 기준일 이후분이라 운행 상태·관리업체·기준일 분류에는 반영하지 않음") if api_info else ""
-    mk = api_info.get("inspect_mkit") if api_info else None
-    mk_note = (f" · {api_range}은 안전검사이력 API 수집분(승인일 {mk['query_range'][0]}~{mk['query_range'][1]}, 창별 행 합계 = totalCount)의 검사일 {api_range} 수시 중 "
-               f"{Q['event_period'][0]} 이후 첫 수시인 NI. 다음 달 이후 승인될 {api_range} 검사는 아직 없어 늘어날 수 있음") if mk else ""
+    texts = api_layer.meta_texts(ref_ctx, months, api_info)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     colors = maker_colors(makers + maints)
     metadata = {
         "mode": "LIVE",
-        "notice": "공공데이터 원본 집계. NI·RM 월별 실적은 2018-01부터(설치 스냅샷 설치일자" + (f", {api_range}은 설치정보 API" if api_info else "") + "). M kit 월별은 2019-03-28 이후 현 설치 주기 최초 적격 수시검사 관측 기준" + (f"({api_range} 검사 API 포함)" if mk else "") + ". 기준일 분류는 해당 적격 수시 기록을 사용한 추정.",
+        "notice": texts["notice"],
         "generated_at": now,
-        "reference_month": months[-1],
+        "reference_month": texts["reference_month"],
         "data_as_of": str(as_of_ts.date()),
-        "last_success_at": (api_info.get("last_success_at") if api_info else None) or now,
+        "last_success_at": texts["last_success_at"] or now,
         "months": months,
-        "event_coverage": {"NI": [months[0], months[-1]], "RM": [months[0], months[-1]], "UNCLASSIFIED": [months[0], months[-1]],
-                           "MOD_M": [Q["mkit_from"][:7], (months[-1] if (api_info and api_info.get("inspect_mkit")) else ev_months[-1])]},
+        "event_coverage": texts["event_coverage"],
         "dims": dims,
         "colors": colors,
         "focus_maker": next((i for i, n in enumerate(makers) if n.startswith("현대엘리베이터")), 0),
         "availability": {
-            "NI": {"status": "확정", "basis": f"설치일자 월 ({months[0]}~{months[-1]}), 설치 스냅샷 {as_of_ts.date()} 현존분 · 설치일자 = 설치검사 합격일 확인 · 철거·삭제된 승강기는 빠짐" + api_note},
-            "RM": {"status": "확정", "basis": f"최초설치일자 ≠ 설치일자, 설치일자 월의 승강기 대수 · 설치 스냅샷 {as_of_ts.date()} 현존분 {months[0]}~{ev_months[-1]}"
-                   + (f" · {api_range} 설치정보 API 수집분 · 추후 변경 가능" if api_info else "") + " · 연도 구간별 검사 근거는 RM 차트 각주"},
-            "MOD_M": {"status": "최초 관측월", "basis": f"월별 실적 = NI·RM 현 설치주기의 첫 적격 수시검사일 월, 승강기당 1회. 적격 = 검사종류 수시 · 검사일 {Q['mkit_from']} 이후(그 전 수시는 원본 보존, 판정 미사용) · NI는 최초설치일 당일부터, RM은 교체 설치일 다음 날부터. "
-                      f"설치수시구분(용도변경·민원요청·부분교체 등)은 구분하지 않음. 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. {Q['mkit_from'][:7]}은 {Q['mkit_from'][8:]}일부터의 부분 월이라 전년 동월 비교 시 주의. NI·RM 설치와 같은 달이어도 유형별로 각자 셈(유형 간 귀속 없음, 2026-12-15 V0.5 검수)" + mk_note},
+            **texts["availability"],
             "MOD_T": {"status": "추정", "basis": f"기준일 운행중 NI·RM 만 24년 이상 · {Q['mkit_from']} 이후 현 설치주기 적격 수시 미관측. RM 전용 잠재(MOD 잠재 제외). 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-15)"},
             "potential": {"status": "추정", "basis": f"운행중 NI·RM(NI 최초설치일·RM 교체일 기준 만 경과연수). 공통 잠재(RM·MOD) = 만 15~23년 · {Q['mkit_from']}~{Q['inspect_coverage'][1]} 현 설치주기 적격 수시 미관측. 만 24년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재. 총량은 공통 물량 1회. 설치주기 전체 부재 입증 아님 (2026-12-15)"},
         },
@@ -839,15 +838,12 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
              "rows": Q["install_rows"], "note": f"파일 {len(inst_frames)}개 · {Q['scope']} (제외 {Q['scope_excluded_install_rows']:,}행) · 범위 내 운행중 {Q['base_units_running']:,}대 (전제품 {Q['running_units_all_products']:,}대)"},
             {"id": "inspect_csv", "name": "승강기 검사 결과 CSV", "source_date": "~".join(Q["inspect_coverage"]), "status": "연동",
              "rows": Q["inspect_rows"], "note": f"파일 {len(Q['inspect_files'])}개 (공란 {Q['inspect_blank_rows']:,}행 제외) · 월별 실적 {Q['event_period'][0]}~ · 제외 제품 연결 {Q['scope_excluded_inspect_rows_all_files']:,}행 · 설치 원본 미결합 {Q['inspect_unlinked_rows']:,}행 / {Q['inspect_unlinked_codes']:,}개 코드"},
-            ({"id": "install_api", "name": "설치정보 API", "source_date": "~".join(api_info["query_range"]), "status": "연동 (NI·RM 월별)",
-              "rows": api_info["rows"], "note": f"{api_range} 설치분 · 프로젝트 범위 NI {api_info['NI']:,} · RM {api_info['RM']:,} · 판정 불가 {api_info['UNCLASSIFIED']:,} · 수집 성공 {api_info.get('last_success_at') or '—'}"}
-             if api_info else {"id": "install_api", "name": "설치정보 API", "source_date": None, "status": "미연동", "rows": None, "note": "인증 호출 미확인"}),
-            ({"id": "inspect_api", "name": "안전검사이력 API", "source_date": "~".join(mk["query_range"]), "status": "연동 (M kit 월별)",
-              "rows": mk["final"], "note": f"승인일 {mk['query_range'][0]}~{mk['query_range'][1]} {mk['rows_in_files']:,}행 · 검사일 {api_range} 수시 {mk['occ_rows_in_period']:,}행 · M kit {mk['final']:,}대 · 수집 성공 {mk.get('last_success_at') or '—'}"}
-             if mk else {"id": "inspect_api", "name": "안전검사이력 API", "source_date": None, "status": "미연동", "rows": None, "note": "명세상 최대 7일 조회, 과거 범위 미확인"}),
+            texts["sources"]["install_api"],
+            texts["sources"]["inspect_api"],
             {"id": "kesi_stats", "name": "공단 공식 통계", "source_date": "2026-09", "status": "참고 · 미연동", "rows": None, "note": "운행중 897,497대 공표 (기준월 상이)"},
         ],
         "explorer": {"connected": False},
+        **({"api_through": texts["api_through"]} if "api_through" in texts else {}),
         "building_segment": {k: seg_summary[k] for k in ("order", "rule", "sto_max_units", "sto_max_speed_mmin", "running", "running_check_by_reason",
                                                                   "bunit_labels", "bunit_rule", "running_bunits_speed")},
         "mclass_meta": MCLS_META, "mkit_from": Q["mkit_from"],
@@ -860,6 +856,26 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
         log(f"  wrote {name} {os.path.getsize(os.path.join(out_dir, name)):,} bytes")
+    if export_ref:
+        # V0.7 PC 증분 계산용 기준 색인 + 스냅샷 기간만의 서빙 JSON (API 월은 api_layer.apply가 다시 붙인다)
+        import copy
+        bmeta = copy.deepcopy(metadata)
+        api_layer.apply_meta(bmeta, api_layer.meta_texts(ref_ctx, snap_months, None))
+        bmeta["last_success_at"] = bmeta["generated_at"]
+        for k, n0 in n_lab0.items():
+            bmeta["dims"][k] = bmeta["dims"][k][:n0]
+        nsm = len(snap_months)
+        keep_i = [i for i, y in enumerate(events_cube["data"]["ym"]) if y < nsm]
+        bev = {"format": "columnar", "length": len(keep_i), "columns": events_cube["columns"],
+               "data": {c: [events_cube["data"][c][i] for i in keep_i] for c in events_cube["columns"]}}
+        api_layer.write_ref(export_ref, ref_rows, sorted(ref.bcnt.items()),
+                            {"as_of": str(as_of_ts.date()), "scope": scope, "snapshot_months": snap_months, "ctx": ref_ctx,
+                             "built_at": metadata["generated_at"], "install_files": [os.path.basename(p) for p in install_paths],
+                             "inspect_files": [os.path.basename(p) for p in inspect_paths], "units": len(ref_rows)})
+        for name, obj in [("base_metadata.json", bmeta), ("base_events_cube.json", bev), ("base_cube.json", base_cube)]:
+            with open(os.path.join(export_ref, name), "w", encoding="utf-8") as f:
+                json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+        log(f"  기준 색인 → {export_ref} ({len(ref_rows):,}대)")
     if processed_dir:
         os.makedirs(processed_dir, exist_ok=True)
         keep = inst[[c["id"], c["code"], c["first"], c["inst"], c["status"], c["maker"], c["maint"], c["sido"]]
@@ -1122,167 +1138,6 @@ def rm_reconcile(inst, insp, linked, excluded, SU, sub_files, hist_start, as_of_
                       "no_merge": "다른 조회코드는 식별 근거 없이 합치지 않음. same_date_unlinked는 날짜만 같은 상한"}}
 
 
-def api_install_events(paths, as_of_ts, api_end_ts, scope, makers, region_l, btype_l, etype_l, Q, bctx=None):
-    """V0.7: 설치정보 API 레코드(scripts/api_collect.py normalize 결과) → 스냅샷 기준일 이후 NI·RM 월별 이벤트.
-    - 열 이름을 설치 CSV와 맞춘 뒤 같은 매핑·구간 규칙을 쓴다(정격속도 m/s 가정 포함).
-    - 대상: 설치일자 ∈ (스냅샷 기준일, api_end]. 기준일 이전 설치일은 스냅샷 몫이라 넣지 않고 건수만 남긴다.
-    - origin: NI = 최초설치일자 = 설치일자, RM = 다름, 날짜·ID 무효 = 분류 불가. 제품 범위 제외는 설치 CSV와 같다.
-    - 새 지역·용도·종류 라벨은 기존 라벨 뒤에 붙인다(기존 인덱스 불변). 제조사는 기존 Top-N 밖이면 '기타'."""
-    ren = {"elevatorNo": COL["id"], "frstInstallationDe": COL["first"], "installationDe": COL["inst"], "companyNm": COL["maker"],
-           "sido": COL["sido"], "sigungu": COL["sigungu"], "buldPrposLclas": COL["bt_l"], "buldPrposSclas": COL["bt_s"],
-           "elvtrKindNm": "승강기종류", "elvtrDiv": "승강기구분", "ratedSpeed": COL["speed"], "shuttleFloorCnt": COL["floors"],
-           "liveLoad": "적재하중"}
-    frames = [pd.read_csv(p, dtype=str, keep_default_na=False, encoding="utf-8-sig") for p in paths]
-    A = pd.concat(frames, ignore_index=True).rename(columns=ren)
-    info = {"files": [os.path.basename(p) for p in paths], "rows_in_files": int(len(A))}
-    A = A.drop_duplicates(subset=[c for c in A.columns if not c.startswith("_")])
-    A["_id"] = A[COL["id"]].str.strip()
-    A["_first"] = parse_date(A[COL["first"]])
-    A["_inst"] = parse_date(A[COL["inst"]])
-    q = A.get("_query_sdt")
-    info["query_range"] = [str(q.min()), str(A["_query_edt"].max())] if q is not None and len(A) else [None, None]
-    ex = A["승강기구분"].str.strip().isin(EXCLUDED_PRODUCTS) | A["승강기종류"].str.strip().isin(EXCLUDED_PRODUCTS)
-    if scope == "all":
-        ex[:] = False
-    info["scope_excluded_rows"] = int(ex.sum())
-    info["install_before_or_on_snapshot_rows"] = int((A["_inst"] <= as_of_ts).sum())
-    info["install_after_api_end_rows"] = int((A["_inst"] > api_end_ts).sum())
-    info["id_missing_rows"] = int((A["_id"] == "").sum())
-    info["install_date_invalid_rows"] = int(A["_inst"].isna().sum())
-    A = A[~ex & (A["_id"] != "") & (A["_inst"] > as_of_ts) & (A["_inst"] <= api_end_ts)].copy()
-    valid = A["_first"].notna() & (A["_first"] <= A["_inst"])
-    A["kind"] = np.where(~valid, "UNCLASSIFIED", np.where(A["_first"] == A["_inst"], "NI", "RM"))
-    A["ym"] = A["_inst"].dt.strftime("%Y-%m")
-    A["_p"] = A["kind"].map(PRECEDENCE)
-    pre = len(A)
-    A = A.sort_values("_p").drop_duplicates(["_id", "ym"], keep="first")
-    info["dedup_removed"] = int(pre - len(A))
-    qq = {}
-    mk_std = map_names(A[COL["maker"]], load_mapping("manufacturer_mapping.csv", "제조업체", "표준 제조사명"), qq, "maker")
-    info["maker_unmapped_names"] = qq.get("maker_unmapped_names", 0)
-    A["_mk"] = mk_std.map({k: i for i, k in enumerate(makers)}).fillna(makers.index("기타")).astype(int)
-    A.loc[mk_std == "미상", "_mk"] = makers.index("미상")
-    btm = pd.read_csv(os.path.join(CFG, "building_type_mapping.csv"), dtype=str, keep_default_na=False, encoding="utf-8-sig")
-    bt_map = {(a, b): v for a, b, v in zip(btm["건물용도(대)"], btm["건물용도(소)"], btm["화면 건물용도"])}
-    bt = pd.Series([bt_map.get((a, b)) for a, b in zip(A[COL["bt_l"]], A[COL["bt_s"]])], index=A.index)
-    info["btype_unmapped_rows"] = int(bt.isna().sum())
-    vals = {"_rg": A[COL["sido"]].str.strip().replace("", "미상"), "_bt": bt.fillna("미상"),
-            "_et": A["승강기종류"].str.strip().replace("", "미상")}
-    added = {}
-    for col, lab in (("_rg", region_l), ("_bt", btype_l), ("_et", etype_l)):
-        for v in vals[col].unique():
-            if v not in lab:
-                lab.append(v)
-                added.setdefault(col, []).append(v)
-        A[col] = vals[col].map({k: i for i, k in enumerate(lab)}).astype(int)
-    info["labels_added"] = added
-    sp = pd.to_numeric(A[COL["speed"]].str.strip().str.replace(",", ""), errors="coerce") * 60
-    A["_speed"] = np.where(sp.isna(), 5, np.searchsorted([60, 105, 150, 240], sp.fillna(0).to_numpy(), side="left"))
-    A["_floors"], _ = band(A[COL["floors"]], [6, 15, 25, 40], FLOOR_LABELS)
-    A["_load"], _ = band(A["적재하중"], [750, 1000, 1600], LOAD_LABELS)
-    # 건물용도 세그먼트: 건물 키 = address1(도로명 주소). 호기수 = 스냅샷(제품 범위·폐지 제외) 같은 키 대수
-    # + 이 API 기간 행 중 스냅샷에 없는 ID 수(신규 건물·신규 호기). 속도는 위와 같은 m/s × 60
-    bkey = building_key(A["address1"]) if "address1" in A.columns else pd.Series("", index=A.index)
-    snap_cnt, snap_ids = bctx if bctx else (pd.Series(dtype=int), set())
-    new = A[~A["_id"].isin(snap_ids) & (bkey != "")].drop_duplicates("_id")
-    new_cnt = bkey.loc[new.index].value_counts()
-    bunits = (bkey.map(snap_cnt).fillna(0) + bkey.map(new_cnt).fillna(0)).where(bkey != "")
-    A["_bs"], A["_bs_why"] = building_segment(A[COL["bt_l"]], A[COL["bt_s"]], bunits, sp)
-    A["_bu"] = bunit_band(bunits)
-    info["segment_building_key_linked_rows"] = int(bkey.isin(snap_cnt.index).sum())
-    info["months"] = month_range(as_of_ts + pd.Timedelta(days=1), api_end_ts)
-    for k in ("NI", "RM", "UNCLASSIFIED"):
-        info[k] = int((A["kind"] == k).sum())
-    info["monthly"] = {ym: {k: int(((A["ym"] == ym) & (A["kind"] == k)).sum()) for k in ("NI", "RM", "UNCLASSIFIED")} for ym in info["months"]}
-    info["linked_to_snapshot_rows"] = None  # build()에서 채움
-    st = os.path.join(ROOT, "data", "api_raw", "state.json")
-    for p in [os.path.join(os.path.dirname(paths[0]), "state.json"), st]:
-        if os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
-                info["last_success_at"] = (json.load(f).get("install") or {}).get("last_success_at")
-            break
-    Q["api_install_rows"] = info["rows_in_files"]
-    info["rows"] = int(len(A))
-    cols = ["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu", "_bs_why", "_inst"]
-    return A[cols].reset_index(drop=True), info
-
-
-def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
-    """V0.7: 안전검사이력 API → 스냅샷 기준일 이후 월의 MOD_M(M kit) 이벤트. 기존 월별 규칙을 그대로 늘린다.
-    - 같은 검사(승강기고유번호, 검사일, 검사종류)가 여러 번 승인되면 최신 lastChiefApprDt 1건만 쓴다.
-    - 검사종류 = 수시, 검사일 ∈ (스냅샷 기준일, api_end], 제품 범위 제외는 설치 CSV와 같다.
-    - origin: 같은 기간 설치정보 API에 있는 ID는 그 설치(NI/RM, 최초설치일 = 그 설치일자)를, 없으면 6/30 스냅샷 origin을 쓴다.
-    - NI·RM origin(NI 설치일 당일부터, RM 교체 다음 날부터)이고, 현 주기 적격 수시(2019-03-28~기준일)가 없던 승강기만 첫 수시 월에 1대 (2026-12-15 개편).
-    - 스냅샷·설치 API 어디에도 없는 ID는 미연결로 세고 넣지 않는다. 속성은 스냅샷, 없으면 설치 API 행."""
-    frames = [pd.read_csv(p, dtype=str, keep_default_na=False, encoding="utf-8-sig") for p in paths]
-    A = pd.concat(frames, ignore_index=True)
-    info = {"files": [os.path.basename(p) for p in paths], "rows_in_files": int(len(A))}
-    q = A.get("_query_sdt")
-    info["query_range"] = [str(q.min()), str(A["_query_edt"].max())] if q is not None and len(A) else [None, None]
-    A = A.drop_duplicates(subset=[c for c in A.columns if not c.startswith("_")])
-    info["exact_dup_removed"] = info["rows_in_files"] - int(len(A))
-    A["_id"] = A["elevatorNo"].str.strip()
-    A["_date"] = parse_date(A["inspctDe"])
-    A["_kind"] = A["inspctKindNm"].str.strip()
-    A["_appr"] = A["lastChiefApprDt"].str.strip()
-    n0 = len(A)
-    A = A.sort_values("_appr").drop_duplicates(["_id", "_date", "_kind"], keep="last")
-    info["natural_key_dup_removed"] = int(n0 - len(A))
-    info["inspect_date_range"] = [str(A["_date"].min().date()), str(A["_date"].max().date())]
-    info["before_period_rows"] = int((A["_date"] <= as_of_ts).sum())
-    info["after_period_rows"] = int((A["_date"] > api_end_ts).sum())
-    A = A[(A["_date"] > as_of_ts) & (A["_date"] <= api_end_ts)]
-    info["rows_in_period"] = int(len(A))
-    ex = A["elvtrDiv"].str.strip().isin(EXCLUDED_PRODUCTS) | A["elvtrKindNm"].str.strip().isin(EXCLUDED_PRODUCTS)
-    if scope == "all":
-        ex[:] = False
-    info["scope_excluded_rows"] = int(ex.sum())
-    A = A[~ex & (A["_id"] != "")]
-    O = A[A["_kind"] == OCC].copy()
-    info["occ_rows_in_period"] = int(len(O))
-    snap = V.drop_duplicates("_id").set_index("_id")[["_origin", "_inst", "_hocc"]]
-    apiv = api_ev[api_ev["kind"].isin(["NI", "RM", "UNCLASSIFIED"])].drop_duplicates("_id").set_index("_id")
-    in_api = O["_id"].isin(apiv.index)
-    in_snap = O["_id"].isin(snap.index)
-    info["occ_unlinked_rows"] = int((~in_api & ~in_snap).sum())
-    O["_org"] = np.where(in_api, O["_id"].map(apiv["kind"]).map({"NI": 0, "RM": 1, "UNCLASSIFIED": 2}), O["_id"].map(snap["_origin"]))
-    # 현 설치주기 시작일: 같은 기간 설치 API 행이면 그 설치일자, 아니면 스냅샷 설치일자 (NI는 최초설치일과 같음)
-    O["_firstd"] = O["_id"].map(snap["_inst"]).where(~in_api, O["_id"].map(apiv["_inst"]))
-    O["_h1"] = O["_id"].map(snap["_hocc"])  # 2018~기준일 현 주기에 이미 수시가 관측된 승강기는 제외
-    O = O[~(~in_api & ~in_snap)]
-    info["occ_origin_rows"] = {k: int((O["_org"] == v).sum()) for k, v in (("NI", 0), ("RM", 1), ("UNCLASSIFIED", 2))}
-    # 2026-12-15: NI·RM 모두. NI는 설치일 당일부터, RM은 교체 설치일 다음 날부터 적격
-    N = O[O["_org"].isin([0, 1])]
-    from_snap = ~N["_id"].isin(apiv.index)
-    bad_first = (N["_date"] < N["_firstd"]) | ((N["_org"] == 1) & (N["_date"] == N["_firstd"]))
-    info["occ_before_first_install_rows"] = int(bad_first.sum())
-    had_h1 = from_snap & N["_h1"].notna()
-    info["occ_ni_already_mkit_units"] = int(N.loc[had_h1, "_id"].nunique())  # 키 이름 유지: NI·RM 중 6월까지 적격 수시가 이미 있던 대수
-    info["origin_units"] = {k: int(N.loc[~bad_first & ~had_h1 & (N["_org"] == v), "_id"].nunique()) for k, v in (("NI", 0), ("RM", 1))}
-    N = N[~bad_first & ~had_h1]
-    f = N.groupby("_id")["_date"].min()
-    E = pd.DataFrame({"_id": f.index, "ym": f.dt.strftime("%Y-%m").values, "kind": "MOD_M"})
-    E["_p"] = PRECEDENCE["MOD_M"]
-    E["_new_install_api"] = E["_id"].isin(apiv.index)
-    info["final"] = int(len(E))
-    info["from_install_api_units"] = int(E["_new_install_api"].sum())
-    att = attrs[~attrs.index.duplicated()]
-    E = E.join(att, on="_id")
-    api_att = apiv[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]]
-    miss = E["_mk"].isna()
-    for c in api_att.columns:
-        E.loc[miss, c] = E.loc[miss, "_id"].map(api_att[c])
-    for c in api_att.columns:
-        E[c] = E[c].astype(int)
-    info["monthly"] = E.groupby("ym").size().to_dict()
-    info["attr_source"] = {"snapshot": int((~miss).sum()), "install_api": int(miss.sum())}
-    st = os.path.join(os.path.dirname(paths[0]), "state.json")
-    if os.path.exists(st):
-        with open(st, encoding="utf-8") as fh:
-            info["last_success_at"] = (json.load(fh).get("inspect") or {}).get("last_success_at")
-    return E[["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]], info
-
-
 def to_cube(g, names, cols):
     data = {n: g[c].astype(int).tolist() for n, c in zip(names, cols)}
     data["n"] = g["n"].astype(int).tolist()
@@ -1325,12 +1180,13 @@ def main():
     ap.add_argument("--api-install", nargs="+", help="설치정보 API 레코드 csv.gz (api_collect.py normalize 결과, 완료 창만)")
     ap.add_argument("--api-end", help="API 반영 마지막 날 YYYY-MM-DD (예: 2026-07-31)")
     ap.add_argument("--api-inspect", nargs="+", help="안전검사이력 API 레코드 csv.gz (M kit 월별, --api-install 필요)")
+    ap.add_argument("--export-ref", help="PC 증분 계산용 기준 색인 폴더 (예: data/ref)")
     a = ap.parse_args()
     if bool(a.api_install) != bool(a.api_end):
         ap.error("--api-install 과 --api-end 는 함께 지정")
     if a.api_inspect and not a.api_install:
         ap.error("--api-inspect 는 --api-install 과 함께 지정")
-    res = build(a.install, a.inspect, a.as_of, a.out, a.processed, a.scope, a.api_install, a.api_end, a.api_inspect)
+    res = build(a.install, a.inspect, a.as_of, a.out, a.processed, a.scope, a.api_install, a.api_end, a.api_inspect, a.export_ref)
     os.makedirs(os.path.dirname(a.recon), exist_ok=True)
     with open(a.recon, "w", encoding="utf-8") as f:
         json.dump(res["recon"], f, ensure_ascii=False, indent=1)

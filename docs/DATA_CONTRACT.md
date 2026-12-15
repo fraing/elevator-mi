@@ -11,6 +11,12 @@
 
 **V0.7 변경** · 기준 2026-12-14 (Frank 지시로 반영, GPT 검토 전). V0.3·V0.4 위에 설치정보 API 2026-07분을 NI·RM 월별 실적에, 안전검사이력 API 2026-07분을 M kit 월별 실적에 더했다(M kit는 Frank 12-14 추가 지시). 키 이름, 큐브 열 순서, 기존 차원 인덱스는 바꾸지 않았다. V0.7 API 추가 시점에는 base_cube를 유지했다. V0.5 MOD 개편에 따른 기준일 분류는 아래 base_cube 절을 따른다. 변경 근거와 대조표는 `docs/V0.7_API_JULY_RECONCILIATION.md`.
 
+### V0.7 주간 업데이트 (PC 증분 계산, 2026-12-15 Frank 선택)
+- 주간 재계산은 관리자 PC에서 한다. 원본 CSV 없이 기준 색인(`data/ref`: 스냅샷 기준일 승강기별 분류·속성, 건물 키별 호기수, 스냅샷 기간 events·base 큐브와 metadata)과 새 API 레코드만 쓴다.
+- API 월 계산 규칙은 이 계약의 V0.7·V0.5 규칙과 같다(전체 빌드와 같은 코드 `scripts/api_layer.py`). 스냅샷 기간 월 값·base_cube·기준일 분류는 API가 늘어도 바뀌지 않는다.
+- 공개 교체 전 검증: 스냅샷 기간 행 = 기준 색인, base_cube 동일, 음수 없음, 끝난 API 달 NI > 0, `api_through` 역행 없음. 실패하면 직전 공개본 유지.
+- 새 설치 스냅샷(예: 2026 하반기)이 나오면 전체 빌드로 기준 색인을 다시 만들고, 그 기준일 다음 날부터 API를 다시 붙인다. 이전 스냅샷 파일은 보관한다(`data/raw/registry.json`).
+
 ### V0.7 원천별 상태
 
 | 원천 | 수집됨 | 검증됨 | 공개 반영됨 |
@@ -71,6 +77,7 @@
 | `quality` | 파이프라인 품질 실측값 |
 | `colors` | 제조사·유지관리업체 이름별 화면 색상 |
 | `focus_maker` | 기본 비교 제조사(현대엘리베이터)의 인덱스 |
+| `api_through` | **V0.7 추가** · API로 반영한 마지막 날(YYYY-MM-DD, 설치·검사 공통 조회 끝). API 월이 없으면 키가 없다. 마지막 API 월이 이 날짜에서 끝나는 부분 월이면 NI·RM·MOD_M basis에 "설치일 {api_through}까지"를 붙인다. 화면은 API 반영 칸에 "~api_through"를 표시한다. |
 | `mkit_from` | **V0.5 추가** · M kit 적격 수시 시작일 `2019-03-28` |
 | `mclass_meta` | **V0.5 추가** · `mclass` 인덱스별 `{apply: 적용 추정 라벨 또는 null, rm_potential, mod_potential}` |
 

@@ -12,3 +12,8 @@ __pycache__/
 dist/
 data/public/
 *.zip
+data/ref/
+data/api_runs/
+data/raw
+data/public_prev/
+data/public_new/

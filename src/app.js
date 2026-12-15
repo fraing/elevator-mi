@@ -317,7 +317,7 @@
     const ok = META.last_success_at;
     document.getElementById("freshness").innerHTML = `
       <div class="fresh-item"><span class="k">${API_ON ? "설치 스냅샷 기준일" : "자료 기준일"}</span><span class="v ${asOf ? "" : "none"}">${asOf || "미연동"}</span></div>
-      ${API_ON ? `<div class="fresh-item"><span class="k">API 반영</span><span class="v">${API_RANGE} (NI·RM${IAPI_ON ? "·M kit" : ""})</span></div>` : ""}
+      ${API_ON ? `<div class="fresh-item"><span class="k">API 반영</span><span class="v">${API_RANGE}${META.api_through ? ` · ~${esc(META.api_through)}` : ""} (NI·RM${IAPI_ON ? "·M kit" : ""})</span></div>` : ""}
       ${!IS_DEMO && META.coverage && META.coverage.inspection ? `<div class="fresh-item"><span class="k">검사 이력</span><span class="v">~${esc(String(META.coverage.inspection[META.coverage.inspection.length - 1]))}</span></div>` : ""}
       <div class="fresh-item"><span class="k">${API_ON ? "설치 API 수집 성공" : "마지막 수집 성공"}</span><span class="v ${ok ? "" : "none"}">${ok || "수집 이력 없음"}</span></div>
       ${IS_DEMO ? `<div class="fresh-item"><span class="k">DEMO 생성</span><span class="v">${META.generated_at.slice(0, 10)}</span></div>` : ""}`;
@@ -413,6 +413,43 @@
     const b = document.getElementById("demoBanner");
     const prev = b.innerHTML; b.style.display = ""; b.innerHTML = esc(msg);
     setTimeout(() => { b.innerHTML = prev; renderFreshness(); }, 2500);
+  }
+
+  // V0.7 관리자 PC 로컬 서버(scripts/serve.py)로 열었을 때만 [업데이트] 버튼. 더블클릭(file://)·배포 페이지에서는 숨김
+  function initUpdater() {
+    const box = document.getElementById("updater");
+    const L = window.__EMI_LOCAL__;
+    if (!box || !L || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
+    let since = 0, timer = null;
+    const view = (s, msg, cls) => {
+      const busy = s && s.running;
+      const label = !s || busy ? "" : s.up_to_date ? `최신 · ${s.target_end}까지` : `업데이트 필요 · 목표 ${s.target_end} (반영 ${s.api_through || "없음"})`;
+      box.hidden = false;
+      box.innerHTML = `<button class="btn primary" id="updBtn" ${busy || (s && !s.has_key) ? "disabled" : ""}>${busy ? "업데이트 중…" : "업데이트"}</button>
+        ${label ? `<span class="upd-state ${s.up_to_date ? "ok" : "due"}">${esc(label)}</span>` : ""}
+        ${s && !s.has_key ? '<span class="upd-msg err">인증키 없이 열림 · 창을 닫고 키를 넣어 다시 여세요</span>' : ""}
+        ${msg ? `<span class="upd-msg ${cls || ""}">${esc(msg)}</span>` : ""}`;
+      const b = document.getElementById("updBtn"); if (b) b.onclick = start;
+    };
+    const status = () => fetch("/api/status", { cache: "no-store" }).then((r) => r.json());
+    const poll = () => fetch(`/api/progress?since=${since}`, { cache: "no-store" }).then((r) => r.json()).then((p) => {
+      since = p.next;
+      const last = p.lines.filter((x) => x.trim()).pop();
+      if (p.running) { if (last) view({ running: true, has_key: true, up_to_date: false, target_end: "", api_through: "" }, last.trim()); return; }
+      clearInterval(timer); timer = null;
+      if (p.result && p.result.ok) { view(null, "완료 · 새 자료로 다시 엽니다", "ok"); setTimeout(() => location.reload(), 800); }
+      else status().then((s) => view(s, `중단: ${(p.result && p.result.error) || "알 수 없는 오류"} · 공개 자료는 그대로입니다`, "err"));
+    }).catch(() => {});
+    function start() {
+      fetch("/api/update", { method: "POST", headers: { "X-EMI-Token": L.token } })
+        .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+        .then(({ ok, j }) => {
+          if (!ok) return status().then((s) => view(s, j.error || "시작 실패", "err"));
+          since = 0; view({ running: true, has_key: true, target_end: "", api_through: "" }, "수집 시작");
+          timer = setInterval(poll, 1500);
+        }).catch(() => view(null, "로컬 서버에 연결할 수 없습니다", "err"));
+    }
+    status().then((s) => { view(s); if (s.running) { timer = setInterval(poll, 1500); } }).catch(() => { box.hidden = true; });
   }
 
   function kpi(label, value, unit, sub, demo = true) {
@@ -1584,6 +1621,7 @@
   });
 
   renderFreshness();
+  initUpdater();
   const initial = location.hash.slice(1);
   if (RENDER[initial]) S.page = initial;
   render();

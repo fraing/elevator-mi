@@ -24,9 +24,9 @@ check("months 2018-01~2026-06 (102) [+API 월]", months[0] == "2018-01" and mont
 check("event_coverage", M.get("event_coverage") == {"NI": ["2018-01", end], "RM": ["2018-01", end],
                                                    "UNCLASSIFIED": ["2018-01", end], "MOD_M": ["2026-01", mk_end]}, M.get("event_coverage"))
 check("ni_validation.period = 스냅샷 기간", M["ni_validation"]["period"] == ["2018-01", "2026-06"], M["ni_validation"]["period"])
-check("events 열 순서", E["columns"] == ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "n"], E["columns"])
-check("base 열 순서", B["columns"] == ["status", "origin", "mod_hist", "maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "mclass", "n"], B["columns"])
-check("dims 키", sorted(M["dims"]) == sorted(["maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "status", "origin", "mod_hist", "mclass", "kind"]), sorted(M["dims"]))
+check("events 열 순서", E["columns"] == ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "bseg", "n"], E["columns"])  # bseg: 건물용도 세그먼트 (V0.6·V0.7 제안)
+check("base 열 순서", B["columns"] == ["status", "origin", "mod_hist", "maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "mclass", "bseg", "n"], B["columns"])
+check("dims 키", sorted(M["dims"]) == sorted(["maker", "maint", "region", "btype", "etype", "speed", "floors", "load", "age", "cycle_age", "status", "origin", "mod_hist", "mclass", "kind", "bseg"]), sorted(M["dims"]))
 check("availability 상태값", all(v["status"] in ("확정", "최초 관측월", "확인 필요", "추정") for v in M["availability"].values()), M["availability"])
 check("availability MOD_T·potential = 추정", M["availability"]["MOD_T"]["status"] == "추정" and M["availability"]["potential"]["status"] == "추정")
 for k in ("history", "scope", "ni_validation"):

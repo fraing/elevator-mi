@@ -798,7 +798,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     colors = maker_colors(makers + maints)
     metadata = {
         "mode": "LIVE",
-        "notice": "공공데이터 원본 집계. NI·RM 월별 실적은 2018-01부터(설치 스냅샷 설치일자" + (f", {api_range}은 설치정보 API" if api_info else "") + "), M kit 월별 실적은 최신 검사 파일 기간" + (f"(+{api_range} 안전검사이력 API)" if mk else "") + ", 기준일 분류(M kit·잠재·T kit)는 2018년 이후 공개 검사 이력 기준 추정.",
+        "notice": "공공데이터 원본 집계. NI·RM 월별 실적은 2018-01부터(설치 스냅샷 설치일자" + (f", {api_range}은 설치정보 API" if api_info else "") + "). M kit 월별은 2019-03-28 이후 현 설치 주기 최초 적격 수시검사 관측 기준" + (f"({api_range} 검사 API 포함)" if mk else "") + ". 기준일 분류는 해당 적격 수시 기록을 사용한 추정.",
         "generated_at": now,
         "reference_month": months[-1],
         "data_as_of": str(as_of_ts.date()),

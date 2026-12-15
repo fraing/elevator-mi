@@ -1145,9 +1145,9 @@
         <div class="desc">${METRIC_BASIS[local.stoMetric || "run"](p)} · 굵은 테두리 = STO 확정 규칙 칸(호기수 2대 이하 그리고 105 m/min 이하) · 칸을 누르면 그 조건으로 필터</div></div>
         <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="stoMetric|${k}" class="${(local.stoMetric || "run") === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
         <div class="chart tall" id="sgMatrix"></div><div class="note" id="sgMatrixCheck"></div>
-        <div class="note">호기수 = 같은 건물 주소(괄호 제외)의 제품 범위 내·폐지 아닌 스냅샷 대수(설치 API 월은 + 스냅샷에 없는 신규 ID) · 속도 = 원천 m/s × 60 (단위 m/s 가정, 확인 필요) · 속도 미상·주소 없음은 STO 판정 불가(확인 필요 또는 용도 기준 APT/APT外)</div></div>
+        <div class="note">호기수 = 같은 건물 주소(괄호 제외)의 제품 범위 내·폐지 아닌 스냅샷 대수. 과거 이벤트에도 기준일 스냅샷의 건물당 호기수를 적용합니다. API 월은 스냅샷에 없는 신규 ID를 더해 판정합니다. 같은 도로명 주소의 여러 동은 한 건물로 묶일 수 있습니다. · 속도 = 원천 m/s × 60 (단위 m/s 가정, 확인 필요) · 속도 미상·주소 없음은 STO 판정 불가(확인 필요 또는 용도 기준 APT/APT外)</div></div>
       <div class="card span-6"><h2>사용자 조건 비교 (가정) ${demoTag}</h2>
-        <div class="card-head"><div><div class="desc">STO 확정 규칙은 바꾸지 않습니다. 상한을 바꿔 보면 같은 필터(세그먼트 필터 제외)에서 조건을 만족하는 물량을 STO 규칙과 나란히 보여 줍니다. 경계값 포함 · 속도 미상·주소 없음 제외</div></div>
+        <div class="card-head"><div><div class="desc">세그먼트 선택을 제외한 같은 필터에서 선택한 상한을 만족하는 대수와 STO 대수를 비교합니다. 경계값을 포함합니다. 사용자 조건 대수에서 주소 또는 속도 미상을 제외하고, 층수 상한을 선택하면 층수 미상도 제외합니다. 비중 분모는 같은 필터의 지표 전체입니다. STO 분류는 고정됩니다.</div></div>
         <div class="tools"><button class="btn" data-dl="sgSim">CSV</button></div></div>
         <div class="sim-form">
           <label>건물당 호기수 ≤ <select data-sim="u">${SIM_UNITS.map(([k, l]) => `<option value="${k}" ${(local.simU || "2") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -1161,7 +1161,7 @@
       <div class="card span-5"><div class="card-head"><div><h2>연도별 세그먼트 추이 ${demoTag}</h2>
         <div class="desc">막대 = 세그먼트 누적 대수, 선 = ${fsName} 비중 · *는 자료가 일부 월만 있는 연도(같은 해 안 비교만 의미) · 세그먼트 필터 미적용</div></div>
         <div class="tools"><div class="seg">${SEG_METRICS.filter(([k]) => ["NI", "RM", "MOD_M"].includes(k)).map(([k, l]) => `<button data-local="segTrend|${k}" class="${(local.segTrend || "NI") === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
-        <div class="chart" id="sgTrend"></div></div>
+        <div class="chart" id="sgTrend"></div><div class="note">과거 이벤트에도 기준일 스냅샷의 건물당 호기수를 적용합니다. API 월은 스냅샷에 없는 신규 ID를 더해 판정합니다. 같은 도로명 주소의 여러 동은 한 건물로 묶일 수 있습니다.</div></div>
       <div class="card span-12"><h2>지역별 ${fsName} 비중 · 운행 대수 ${demoTag}</h2><div class="desc">기준일 운행중 · 막대 = 시도별 ${fsName} 대수, 선 = 그 시도 운행 대수 중 ${fsName} 비중 · 세그먼트 필터 미적용 · 막대를 누르면 지역 선택</div>
         <div class="chart" id="sgRegion"></div></div>`;
 
@@ -1328,7 +1328,7 @@
     el.innerHTML = `
       <div class="card span-12"><h2>제조사 순위 ${demoTag}</h2><div class="desc">${p.label} · NI 실적 순 · 점유율 분모 = 각 지표의 같은 필터 시장 전체(제조사 선택과 무관, 기타·미상 포함) · 행을 누르면 제조사 선택 · "미상"은 제조사명 미확인 건 · 익명 제조사 표기는 원천 그대로</div>
         <div id="cpTable"></div>
-        <div class="note">지표 기준 · NI·RM: ${esc(p.label)} 설치월 ${API_ON ? `(${API_RANGE}은 설치정보 API)` : ""} · ${MOD_NAME}: 첫 적격 수시검사월, 제조사 = 승강기 설치 제조사(키트 공급사 아님, 공급사 집계는 확인 필요)${META.event_coverage && META.event_coverage.MOD_M ? `, ${META.event_coverage.MOD_M[0]}부터` : ""} · 운행 기반·공통 잠재(15~23년): 기준일 ${META.data_as_of || ""} 스냅샷, 기간 필터 미적용 · 기간 자료가 없는 지표는 —</div>
+        <div class="note">지표 기준 · NI·RM은 설치월 기준${API_ON ? `이며 ${API_RANGE}은 설치정보 API 수집분입니다` : "입니다"}. M kit는 현 설치 주기의 첫 적격 수시검사 관측월 기준${IAPI_ON ? `이며 ${API_RANGE}은 안전검사이력 API 수집분입니다` : "입니다"}. 운행과 만 15~23년 공통 잠재는 설치 스냅샷 기준일(${META.data_as_of || ""}) 현재 대수입니다. 월별 제공 범위 밖은 ‘—’로 표시합니다.<br>M kit의 제조사 집계는 승강기 설치 제조사 기준입니다. 키트 공급사는 확인 필요입니다. · 공통 잠재 구성비 = 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율</div>
         <div class="note" id="cpTotCheck">검산 (Top ${DIMS.maker.length - 2} + 기타 + 미상 = 전체): ${cpChk}</div></div>
       <div class="card span-12"><div class="card-head"><div><h2>건물용도 × 제조사 ${SEG_METRICS.find((x) => x[0] === cpm)[1]} 점유율 ${demoTag}</h2><div class="desc">${METRIC_BASIS[cpm](p)} · 각 행(${SEG_VIEW() ? "세그먼트" : "건물용도"})의 합계 = 100%${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div></div>
         <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="cpMetric|${k}" class="${cpm === k ? "on" : ""}">${l}</button>`).join("")}</div> ${segBtn()}</div></div>
@@ -1346,7 +1346,7 @@
       { key: "rm", label: "RM(대)", fmt: fmtN }, { key: "rmShare", label: "RM M/S", fmt: (v) => fmtPct(v) },
       { key: "mod", label: `${MOD_NAME}(대)`, fmt: fmtN }, { key: "modShare", label: `${MOD_NAME} M/S`, fmt: (v) => fmtPct(v) },
       { key: "baseShare", label: "운행 기반 M/S", fmt: (v) => fmtPct(v) },
-      { key: "pot", label: "공통 잠재(대)", fmt: fmtN }, { key: "potShare", label: "잠재 M/S", fmt: (v) => fmtPct(v) },
+      { key: "pot", label: "공통 잠재(대)", fmt: fmtN }, { key: "potShare", label: "공통 잠재 구성비", fmt: (v) => fmtPct(v) },
       { key: "main", label: "주력 건물용도", left: true },
     ];
     // 순위 열은 좌측 정렬 대신 숫자
@@ -1356,7 +1356,7 @@
         { label: "NI M/S(%)", csv: (r) => csvPct(r.niShare) }, { label: "NI M/S 증감(%p)", csv: (r) => csvPct(r.niDpp) },
         { label: "NI 증감률(%)", csv: (r) => csvPct(r.niYoy) }, { label: "RM(대)", csv: (r) => csvNum(r.rm) }, { label: "RM M/S(%)", csv: (r) => csvPct(r.rmShare) }, { label: `${MOD_NAME}(대)`, csv: (r) => csvNum(r.mod) },
         { label: `${MOD_NAME} M/S(%)`, csv: (r) => csvPct(r.modShare) }, { label: "운행 기반 M/S(%)", csv: (r) => csvPct(r.baseShare) },
-        { label: "운행(대)", csv: (r) => csvNum(r.base) }, { label: "공통 잠재(대)", csv: (r) => csvNum(r.pot) }, { label: "잠재 M/S(%)", csv: (r) => csvPct(r.potShare) }, { label: "주력 건물용도", key: "main" }] };
+        { label: "운행(대)", csv: (r) => csvNum(r.base) }, { label: "공통 잠재(대)", csv: (r) => csvNum(r.pot) }, { label: "공통 잠재 구성비(%) · 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율", csv: (r) => csvPct(r.potShare) }, { label: "주력 건물용도", key: "main" }] };
 
     const hdim = SEG_VIEW() ? "bseg" : "btype";
     const hMk = metricAgg(cpm, [hdim, "maker"], {}, p.cur) || new Map();

@@ -90,7 +90,7 @@
 
 ## events_cube.json
 
-열 순서 `ym, kind, maker, region, btype, etype, speed, floors, load, bseg, n` (bseg = 물량 세그먼트). `ym`은 `metadata.months`의 인덱스다. `kind`는 NI, RM, MOD_M, MOD_T, UNCLASSIFIED의 차원 인덱스다.
+열 순서 `ym, kind, maker, region, btype, etype, speed, floors, load, bseg, bunits, n` (bseg = 물량 세그먼트). `ym`은 `metadata.months`의 인덱스다. `kind`는 NI, RM, MOD_M, MOD_T, UNCLASSIFIED의 차원 인덱스다.
 
 - NI·RM은 설치일자가 속한 월에 기록한다. **V0.5 변경** · M kit는 NI·RM origin의 현 설치주기 적격 수시(검사일 2019-03-28~기준일, NI 설치 당일부터, RM 교체 다음 날부터) 중 첫 검사일 월에 1대를 기록한다. 설치 직후 검사도 포함하고 후속 검사로 월을 옮기지 않는다. 같은 승강기의 이후 수시는 세지 않는다.
 - **현행 동기화** · MOD_T 추정은 기준일 스냅샷이므로 월별 행을 생성하지 않는다. 정밀검사 차수와 통과 여부는 추정 조건에 쓰지 않는다.
@@ -105,7 +105,7 @@
 
 ## base_cube.json
 
-열 순서 `status, origin, mod_hist, maker, maint, region, btype, etype, speed, floors, load, age, cycle_age, mclass, bseg, n` (bseg = 물량 세그먼트). **현행 동기화** · cycle_age는 최근 설치·교체일 기준, mclass는 기준일 NI·RM의 M kit·잠재 추정·확인 필요·T kit 추정·24년 이상 수시 관측 등 분류다. 기준일 설치 스냅샷에서 승강기 대수를 집계한다. 화면의 설치 기반 및 잠재 지표에는 운행 중만 사용한다.
+열 순서 `status, origin, mod_hist, maker, maint, region, btype, etype, speed, floors, load, age, cycle_age, mclass, bseg, bunits, n` (bseg = 물량 세그먼트). **현행 동기화** · cycle_age는 최근 설치·교체일 기준, mclass는 기준일 NI·RM의 M kit·잠재 추정·확인 필요·T kit 추정·24년 이상 수시 관측 등 분류다. 기준일 설치 스냅샷에서 승강기 대수를 집계한다. 화면의 설치 기반 및 잠재 지표에는 운행 중만 사용한다.
 
 | 인덱스 | `origin` |
 |---:|---|
@@ -183,12 +183,21 @@ NI / RM / Competitor의 건물용도별 규모와 잠재시장에 적용하며 V
 - 호기수 집계 모집단과 기준일: 2026-06-30 설치 스냅샷에서 같은 키의 제품 범위 내(에스컬레이터·무빙워크 제외), `승강기상태 ≠ 폐지`(운행중+휴지) 승강기 수. 2026-07 설치 API 행은 여기에 같은 기간 API 행 중 스냅샷에 없는 신규 ID 수를 더한다. 과거 월 실적도 기준일 호기수로 판정한다.
 - 속도: 원천 값 × 60 (m/s 가정, 확인 필요). ≤105 = 기존 속도 구간 "60 이하" + "60 초과~105 이하". 경계값 검산은 `reconciliation.json` building_segment.boundary_check.
 - 용도: `config/building_segment_mapping.csv`(대·소분류 정확 일치, 앞뒤 공백 제거 → APT/APT外). 설치정보 API 조합 `기타 / 기타(육교, 지하도 등)`은 V0.7 검수 의견대로 매핑하지 않는다(btype 화면 `미상`, STO가 아니면 세그먼트 확인 필요).
-- 저장: `bseg` 차원(`metadata.dims.bseg = ["APT","APT外","STO","확인 필요"]`)을 events·base 큐브 끝 열로 둔다. 세그먼트는 빌드에서 호기별로 한 번 정해지므로 화면 필터를 바꿔도 같은 호기의 세그먼트는 바뀌지 않는다. bseg를 빼고 합하면 기존 큐브와 같다.
+- 저장: `bseg` 차원(`metadata.dims.bseg = ["APT","APT外","STO","확인 필요"]`)과 건물당 호기수 구간 `bunits`를 events·base 큐브의 `n` 앞에 그 순서로 둔다. 세그먼트는 빌드에서 호기별로 한 번 정해지므로 화면 필터를 바꿔도 같은 호기의 세그먼트는 바뀌지 않는다. bseg를 빼고 합하면 기존 큐브와 같다.
 - 이벤트 속성 원천: 스냅샷 월 NI·RM = 설치 CSV, 2026-07 NI·RM = 설치정보 API 행, 2026-07 M kit = 스냅샷 속성(없으면 설치정보 API 행).
 - 화면: NI `건물용도별 NI`, RM·MOD `건물용도별 잠재 RM·MOD`(세그먼트/상세 용도 전환)·`건물용도 세그먼트별 RM 실적`, Competitor `건물용도 × 제조사 NI 점유율`(전환)·`건물용도 세그먼트별 잠재 RM·MOD × 설치 제조사`, 필터 `건물용도 세그먼트`. 각 카드에 `전체 = APT + APT外 + STO + 확인 필요` 검산을 표시한다.
 - 대조표: `docs/BUILDING_SEGMENT_RECONCILIATION.md`, `reconciliation.json` 키 `building_segment`, `metadata.building_segment`.
 
+### V0.6 · 호기수 구간과 비교 화면
+
+- `metadata.dims.bunits` 순서는 1대 / 2대 / 3~4대 / 5~9대 / 10대 이상 / 주소 없음이다. STO 판정에 사용하는 호기수를 구간화한 값이며 화면 필터로 재계산하지 않는다. 메타데이터는 `building_segment.bunit_labels`, `bunit_rule`, `running_bunits_speed`를 제공한다. 구간 추가 전 큐브의 차원 조합으로 다시 합산하면 기존 대수가 유지돼야 한다.
+- 세그먼트 요약표는 세그먼트 필터를 강조에만 사용하고 그 밖의 조건을 적용한다. 각 지표의 전체는 APT + APT外 + STO + 확인 필요다. 지표별 기간은 월별 NI·RM·M kit는 선택 기간, 운행·공통 잠재는 기준일이다.
+- 사용자 조건 비교는 호기수·속도·층수 구간 경계에서 선택하는 가정 계산이다. 호기수와 속도가 확인된 물량을 비교하며 층수 상한을 선택하면 층수 미상도 제외한다. 계산 범위는 세그먼트 선택을 제외한 동일 필터다. 분모는 해당 범위의 지표 전체이고 가정 계산은 저장된 STO 분류에 영향을 주지 않는다.
+- Competitor의 ‘공통 잠재 구성비’는 선택 제조사의 공통 잠재 대수를 같은 조건의 공통 잠재 전체로 나눈 값이다. 기준일 설치 제조사별 구성비로 정의한다. Top 8 + 기타 + 미상은 지표 전체와 일치하고 제조사 선택은 분모를 바꾸지 않는다. M kit의 제조사는 승강기 설치 제조사이며 키트 공급사는 확인 필요다.
+
 ## 열린 질문 갱신
+
+**V0.6 확인 필요.** 과거 이벤트의 당시 건물별 호기수 복원에 쓸 이력과 건물 식별 키 확보. 현재 판정은 기준일 스냅샷 호기수와 API 월의 신규 ID 보완을 사용한다. 증축·폐지와 같은 도로명 주소의 여러 동 때문에 당시 구분과 차이가 날 수 있다.
 
 **해결** 2 대분류 화면·소분류 보존. 3 법인명 기준 분리 원칙과 매핑 검토. 4 시도 큐브·시군구 정제 원본. 6 만 경과연수. 7 만 24년 이상 회색은 RM 전용 잠재. 8 M kit 최초 관측월 및 T kit 월별 이벤트 미생성. 9 2019-03-28 이후 현 설치주기 적격 수시 사용.
 

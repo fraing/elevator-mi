@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 오후 4, Claude) · GPT V0.6 검수 반영
+- GPT `docs/V0.6_REVIEW.md` + `docs/DATA_CONTRACT.md` 수정본 채택(bunits 6구간·요약표 강조·과거 이벤트 기준일 호기수 채택, 가정 비교·잠재 표기 수정)
+- 화면: Competitor `잠재 M/S` → `공통 잠재 구성비`(화면·CSV), 지표 기준·M kit 제조사 각주, 사용자 조건 비교 설명, 호기수 각주(조건표·연도 추이)를 GPT 문안으로 교체. metadata.notice M kit 문구 V0.5 정의로 수정
+- 추가 인수 조건: test_v06_sto.py 경계(2/3대·105/105 초과)·결측·notice, ui_v06.js 층수 상한 시 미상 제외·라벨 일치. ui_v06.js는 DASH_URL로 HTTP 실행 가능
+- 검증: 직전 빌드 대비 큐브(bunits 제외) 차이 0, 기존·신규 테스트 전부 통과
+
 ## 현재 상태 (2026-12-15 오후 3, Claude) · V0.6 경쟁사·STO
 - 정의: GPT 초안 `docs/V0.5_V0.6_DEFINITION_DRAFT.md` V0.6 절 + Frank 12-14 세그먼트 규칙. 세그먼트 판정 결과는 변경 없음
 - 파이프라인: 큐브 차원 `bunits`(건물당 호기수 구간 1/2/3~4/5~9/10+/주소 없음, `bseg` 뒤) 추가, `metadata.building_segment.running_bunits_speed`. bunits를 빼면 직전 빌드와 차이 0

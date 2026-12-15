@@ -70,5 +70,17 @@ for r in rows(B):
 check("제조사 차원 = Top 8 + 기타 + 미상", len(D["maker"]) == 10 and D["maker"][-2:] == ["기타", "미상"], D["maker"][-2:])
 check("운행 제조사 합계 = 운행 전체", sum(mk.values()) == run_total)
 
+# 4) GPT V0.6 검수 추가 인수 조건: 경계값(2/3대, 105/105 초과)·결측
+bc = R["building_segment"]["boundary_check"]
+check("경계: 호기수 3 중 STO 0", bc["호기수 = 3 · 속도 ≤105 중 STO(0이어야 함)"] == 0, bc)
+check("경계: 속도 105 초과 · 호기수 ≤2 중 STO 0", bc["속도 105 초과 · 호기수 ≤2 중 STO(0이어야 함)"] == 0)
+check("경계: 호기수 = 2 · 속도 ≤105는 STO 포함", bc["호기수 = 2 · 속도 ≤105 → STO"] > 0, bc["호기수 = 2 · 속도 ≤105 → STO"])
+check("경계: 속도 = 105 · 호기수 ≤2는 STO 포함", bc["속도 = 105 · 호기수 ≤2 → STO"] > 0, bc["속도 = 105 · 호기수 ≤2 → STO"])
+# 결측: 속도 미상 또는 주소 없음 칸에는 STO가 없다
+miss = sum(r["n"] for r in rows(B) if r["status"] == RUN and r["bseg"] == STO and (r["speed"] == SP.index("미상") or r["bunits"] == BU.index("주소 없음")))
+check("결측: 속도 미상·주소 없음 중 STO 0", miss == 0, miss)
+# metadata 안내 문구 (V0.5 정의 반영)
+check("metadata.notice M kit 2019-03-28 기준", "2019-03-28" in M.get("notice", "") and "최신 검사 파일" not in M.get("notice", ""), M.get("notice", "")[:80])
+
 print("ALL MATCH" if not fails else f"{fails} FAIL")
 sys.exit(1 if fails else 0)

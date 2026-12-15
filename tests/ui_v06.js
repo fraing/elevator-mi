@@ -4,7 +4,7 @@
 // - 세그먼트 × 제조사: 각 세그먼트 점유율 합 100%
 // - Competitor: Top 8 + 기타 + 미상 = 전체(지표 5종), 제조사 선택 전후 분모·합계 동일, 지표 전환 검산
 // - 콘솔 오류 0
-// 실행: node tests/ui_v06.js  (CHROME_PATH 지정 가능)
+// 실행: node tests/ui_v06.js  (CHROME_PATH 지정 가능, file:// 차단 환경은 DASH_URL=http://localhost:8000/dist/market_dashboard.html)
 const { chromium } = require('playwright-core');
 (async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
@@ -12,7 +12,7 @@ const { chromium } = require('playwright-core');
   const errors = [];
   pg.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   pg.on('pageerror', (e) => errors.push(String(e)));
-  await pg.goto('file://' + require('path').resolve(__dirname, '../dist/market_dashboard.html') + '#segment'); await pg.waitForSelector('#tSeg');
+  await pg.goto((process.env.DASH_URL || 'file://' + require('path').resolve(__dirname, '../dist/market_dashboard.html')) + '#segment'); await pg.waitForSelector('#tSeg');
   const D = await pg.evaluate(() => window.EMI_DATA.metadata.dims);
   const idx = (k, v) => D[k].indexOf(v);
   let bad = 0;
@@ -59,12 +59,25 @@ const { chromium } = require('playwright-core');
     set('u', 'all'); set('s', 'all'); set('f', 'all');
     const row = [...document.querySelectorAll('#tSim tbody tr')][0];
     const v = +row.children[1].innerText.replace(/[^0-9]/g, '');
-    set('u', '2'); set('s', '105');
-    return { all: v };
+    // 층수 상한 선택 시 층수 미상도 제외 → 25층 상한 대수 < 제한 없음 대수 (GPT V0.6 검수 추가 인수 조건)
+    set('f', '25');
+    const v25 = +[...document.querySelectorAll('#tSim tbody tr')][0].children[1].innerText.replace(/[^0-9]/g, '');
+    set('u', '2'); set('s', '105'); set('f', 'all');
+    return { all: v, f25: v25 };
   });
   const meta = await pg.evaluate(() => window.EMI_DATA.metadata.building_segment.running_bunits_speed);
   const known = Object.entries(meta).filter(([u]) => u !== '주소 없음').reduce((a, [, sp]) => a + Object.entries(sp).filter(([s]) => s !== '미상').reduce((x, [, v]) => x + v, 0), 0);
   ok('사용자 조건 제한 없음 = 속도·주소 확인된 운행 전체', sim.all === known, [sim.all, known]);
+  const fl = await pg.evaluate(() => { const E = window.__EMI; const B = E.BASE.d; const D = window.EMI_DATA.metadata.dims; let n = 0;
+    const run = D.status.indexOf('운행중'), ok = new Set([0, 1, 2]);
+    for (let i = 0; i < E.BASE.length; i++) if (B.status[i] === run && ok.has(B.floors[i]) && B.bunits[i] < D.bunits.length - 1 && B.speed[i] < 5) n += B.n[i];
+    return n; });
+  ok('층수 ≤25층 선택 시 층수 미상·초과 제외', sim.f25 === fl && sim.f25 < sim.all, [sim.f25, fl, sim.all]);
+  // Competitor 라벨: 공통 잠재 구성비, 화면·CSV 라벨 일치
+  const lab = await pg.evaluate(() => { window.__EMI.setState({ page: 'competitor', maker: null, bseg: null, region: null });
+    const th = [...document.querySelectorAll('#tCp thead th')].map((x) => x.innerText.trim()); const csv = window.__EMI.csv.cols.map((c) => c.label);
+    return { th: th.includes('공통 잠재 구성비') && !th.includes('잠재 M/S'), csv: csv.some((l) => l.startsWith('공통 잠재 구성비')) }; });
+  ok('Competitor 공통 잠재 구성비 라벨(화면·CSV)', lab.th && lab.csv, lab);
 
   // Competitor
   for (const f of [{}, { maker: 1 }, { bseg: idx('bseg', 'STO') }, { region: idx('region', '부산'), maker: 0 }, { year: 2026, month: 7, mode: 'M' }]) {

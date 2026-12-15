@@ -706,7 +706,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "focus_maker": next((i for i, n in enumerate(makers) if n.startswith("현대엘리베이터")), 0),
         "availability": {
             "NI": {"status": "확정", "basis": f"설치일자 월 ({months[0]}~{months[-1]}), 설치 스냅샷 {as_of_ts.date()} 현존분 · 설치일자 = 설치검사 합격일 확인 · 철거·삭제된 승강기는 빠짐" + api_note},
-            "RM": {"status": "확정", "basis": f"설치일자 월 ({months[0]}~{months[-1]}), 설치 스냅샷 {as_of_ts.date()} 현존분" + api_note},
+            "RM": {"status": "확정", "basis": f"최초설치일자 ≠ 설치일자, 설치일자 월의 승강기 대수 · 설치 스냅샷 {as_of_ts.date()} 현존분 {months[0]}~{ev_months[-1]}"
+                   + (f" · {api_range} 설치정보 API 수집분 · 추후 변경 가능" if api_info else "") + " · 연도 구간별 검사 근거는 RM 차트 각주"},
             "MOD_M": {"status": "최초 관측월", "basis": f"월별 실적 = 검사 파일 {Q['event_period'][0]}~{Q['event_period'][1]} 안의 첫 수시검사일 월(NI). 과거 파일로 앞당겨진 {mkit_totals['NI_moved'] + mkit_totals['RM_moved']:,}대·새로 관측된 {mkit_totals['NI_new'] + mkit_totals['RM_new']:,}대는 검증 계열로만 보존" + mk_note},
             "MOD_T": {"status": "추정", "basis": "기준일 운행중 NI·RM 만 24년 이상 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측. 2018년 이전 공백 있음. 잠재 합계 제외. 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-14)"},
             "potential": {"status": "추정", "basis": f"운행중 NI·RM 만 15~23년 · 공개 검사 이력({Q['archive']['covered_from']}~{Q['inspect_coverage'][1]})에서 현 설치주기 수시검사 미관측 · 만 15년 도달일 이후 관측 범위 확보분. 2017년 도달 미관측군은 확인 필요. 설치주기 전체 부재 입증 아님"},
@@ -867,7 +868,31 @@ def rm_reconcile(inst, insp, linked, excluded, SU, sub_files, hist_start, as_of_
                              "rm_install_year_differs": int(g["_yx"].sum())})
     cross = TP[TP["_yx"]]
     cross_detail = {f"{int(a)}->{int(b)}": int(n) for (a, b), n in cross.groupby([cross["y"], cross["_inst"].dt.year]).size().items()}
-    return {"by_install_year": by_year, "transition_monthly": monthly, "occasional_on_install_results": occ_on_results, "same_date_unlinked": date_pair, "replace_inspect_rows_by_year": insp_side,
+    # 같은 조회코드에 설치검사 합격이 2건 이상인 RM (V0.4 후속, 대수 환산 금지 · 진단만)
+    PP = P.assign(_subok=sub_ok.loc[P.index].to_numpy())
+    multi_ids = PP.groupby("_id").size()
+    multi_ids = set(multi_ids[multi_ids >= 2].index)
+    MP = PP[PP["_id"].isin(multi_ids)].sort_values(["_id", "_date"])
+    multi = []
+    for y, g in MP.groupby(MP["_inst"].dt.year):
+        per = g.groupby("_id")
+        nd = per["_date"].nunique()
+        last_eq = per.apply(lambda x: x["_date"].max() == x["_inst"].iloc[0])
+        first_eq = per.apply(lambda x: x["_date"].min() == x["_inst"].iloc[0])
+        orig_eq = per.apply(lambda x: x["_date"].min() == x["_first"].iloc[0])
+        res = per["_res"].apply(lambda x: "+".join(sorted(map(str, x))))
+        sub = per.apply(lambda x: "+".join(sorted(str(v) if ok else "미제공" for v, ok in zip(x["_sub"], x["_subok"]))))
+        att = per["_att"].apply(lambda x: "+".join(sorted(map(str, x))))
+        gap = per["_date"].agg(lambda x: (x.max() - x.min()).days)
+        multi.append({"install_year": int(y), "units": int(len(nd)), "pass_rows": int(len(g)),
+                      "same_date": int((nd == 1).sum()), "different_dates": int((nd > 1).sum()),
+                      "latest_pass_is_install_date": int(last_eq.sum()), "earliest_pass_is_install_date": int(first_eq.sum()),
+                      "earliest_pass_is_first_install_date": int(orig_eq.sum()),
+                      "gap_days_median": float(gap[nd > 1].median()) if (nd > 1).any() else None,
+                      "result_combos": {k: int(v) for k, v in res.value_counts().items()},
+                      "subtype_combos": {k: int(v) for k, v in sub.value_counts().items()},
+                      "attempt_combos": {k: int(v) for k, v in att.value_counts().items()}})
+    return {"by_install_year": by_year, "multi_pass": multi, "transition_monthly": monthly, "occasional_on_install_results": occ_on_results, "same_date_unlinked": date_pair, "replace_inspect_rows_by_year": insp_side,
             "replace_by_first_pass_year": by_pass_year, "replace_cross_year": cross_detail, "subtype_from_year": sub_from_year,
             "rules": {"snapshot": "유효 ID · origin RM(최초설치일자≠설치일자) · 설치일자 2018-01-01~기준일 · 프로젝트 범위 · 운행 상태 무관 · 설치일자 연도",
                       "pass": "검사종류 == 설치 · 검사결과 ∈ {합격, 보완후합격}", "inspect_side": "교체설치 합격 조회코드의 최초 관측 합격일 연도",

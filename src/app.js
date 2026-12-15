@@ -149,7 +149,10 @@
   const AV = META.availability || {};
   // 기준일 시장 분류 (2026-12-14 NI·RM 공통): mclass 차원이 있으면 M kit·잠재 추정·확인 필요·T kit 추정을 이 값으로 집계
   const MC = DIMS.mclass ? { M: DIMS.mclass.indexOf("M kit"), POT: DIMS.mclass.indexOf("잠재 추정"), CHK: DIMS.mclass.indexOf("확인 필요"),
-    K: DIMS.mclass.findIndex((x) => x.startsWith("T kit")), OBS24: DIMS.mclass.indexOf("24년 이상 수시 관측") } : null;
+    K: DIMS.mclass.findIndex((x) => x.startsWith("T kit")), OBS24: Math.max(DIMS.mclass.indexOf("24년 이상 수시 관측"), DIMS.mclass.indexOf("24년 이상 M kit")) } : null;
+  // 2026-12-15 MOD 판정·잠재 개편: 만 24년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재, 15~23년 미관측은 RM·MOD 공통 잠재. metadata.mclass_meta가 있으면 이 모드
+  const POT_V2 = !!(MC && META.mclass_meta);
+  const MKIT_FROM = META.mkit_from || "2019-03-28";
   const K_MODE = !!(MC && AV.MOD_T && AV.MOD_T.status === "추정");  // T kit = 기준일 추정 물량 (2026-12-14)
   const K_LABEL = "T kit 추정 · 공개 이력 미관측";
   const T_UNVERIFIED = K_MODE || !!(AV.MOD_T && AV.MOD_T.status === "확인 필요");  // T kit 월별 실적은 없음
@@ -168,6 +171,7 @@
     if (!MC) return agg(BASE, { flt: potFlt(Object.assign({ mod_hist: NO_MOD }, extra || {})), group: g });
     const a = agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.POT }, extra || {})), group: g });
     agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.K }, extra || {})), group: g }).forEach((v, k) => a.set(k, (a.get(k) || 0) + v));
+    if (POT_V2) agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.OBS24 }, extra || {})), group: g }).forEach((v, k) => a.set(k, (a.get(k) || 0) + v));
     return a;
   }
   const mcSum = (cls) => (MC ? agg(BASE, { flt: potFlt({ mclass: cls }) }) : null);
@@ -466,6 +470,7 @@
         ${kpi(`${DIMS.maker[fm]} NI M/S`, fmtPct(fmSh), "", `${p.cmpLabel} 대비 ${fmtPp(ppDiff(fmSh, fmShP))}`)}
         ${POT_UNVERIFIED
           ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(pot, "대")} · 이력 미확인 ${fmtNU(unv, "대")}`)
+          : POT_V2 ? kpi("MOD 잠재 · 공통 (15~23년)", fmtN(pot), "대", `RM 잠재 ${fmtNU(pot + (potMap.get(OVER_BAND) || 0), "대")} (24년 이상 RM 전용 포함) · 운행 대수의 ${fmtPct(share(pot, run))}`)
           : K_MODE ? kpi("잠재 RM·MOD 추정 (15~23년차)", fmtN(pot), "대", `공개 이력 수시 미관측 · 확인 필요 ${fmtNU(chkTot, "대")} 별도 · 운행 대수의 ${fmtPct(share(pot, run))}`)
           : kpi("잠재 RM·MOD (15~23년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
       </div>
@@ -792,44 +797,49 @@
     const mcRows = MC ? CHART_BANDS.map((k, i) => {
       const g = (c) => mcMap.get(`${k}|${c}`) || 0;
       const r = { age: CHART_LABELS[i], gray: i === 3, m: g(MC.M), pot: g(MC.POT), chk: g(MC.CHK), k: g(MC.K), o24: g(MC.OBS24), rm: cvRm.get(k) || 0 };
-      r.target = r.m + r.pot + r.chk + r.k + r.o24; return r;
+      r.target = r.m + r.pot + r.chk + r.k + r.o24; r.rmPot = r.pot + (POT_V2 ? r.k + r.o24 : 0); r.modPot = r.pot; return r;
     }) : [];
     const mcTotal = { age: "합계" };
-    ["target", "rm", "m", "pot", "chk", "k", "o24"].forEach((f) => (mcTotal[f] = mcRows.reduce((a, r) => a + r[f], 0)));
+    ["target", "rm", "m", "pot", "chk", "k", "o24", "rmPot", "modPot"].forEach((f) => (mcTotal[f] = mcRows.reduce((a, r) => a + r[f], 0)));
     const cvTotal = { age: "합계", target: cvRows.reduce((a, r) => a + r.target, 0), rm: cvRows.reduce((a, r) => a + r.rm, 0), conf: cvRows.reduce((a, r) => a + r.conf, 0),
       abs: cvRows.reduce((a, r) => a + r.abs, 0), un: cvRows.reduce((a, r) => a + r.un, 0) };
     el.innerHTML = `
       <div class="kpis">
         ${kpi(`RM · ${MODE_LABEL[S.mode]}`, fmtN(rm), "대", `${p.cmpLabel} ${fmtYoY(growth(rm, rmP))} · 최초설치일≠설치일`)}
         ${kpi(`MOD M kit · ${MODE_LABEL[S.mode]}`, fmtN(mk), "대", `${p.cmpLabel} ${fmtYoY(growth(mk, mkP))}${MK_NOTE ? ` · 최초 관측월 (${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")})` : ""}`)}
-        ${K_MODE ? kpi("T kit 추정 (기준일)", fmtN(over), "대", `만 24년 이상 · 공개 이력 미관측 · 잠재 제외 · 24년+ 수시 관측 ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "대")} 별도`)
+        ${POT_V2 ? kpi("RM 잠재 (기준일)", fmtN(pot + over), "대", `공통 15~23년 ${fmtNU(pot, "")} + 24년 이상 RM 전용 ${fmtNU(over, "")} · NI·RM 합산`)
+          + kpi("MOD 잠재 (기준일)", fmtN(pot), "대", `15~23년 공통 · ${POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ")} · 24년 이상 적용 추정 M kit ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "")} / T kit ${fmtNU(mcRows[3] ? mcRows[3].k : null, "")}`)
+          : K_MODE ? kpi("T kit 추정 (기준일)", fmtN(over), "대", `만 24년 이상 · 공개 이력 미관측 · 잠재 제외 · 24년+ 수시 관측 ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "대")} 별도`)
           : T_UNVERIFIED ? kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, CHECK(AV.MOD_T.basis), "", "정밀검사 누적 4차 통과 근거 확보 전") : kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, fmtN(tk), "대", `${p.cmpLabel} ${fmtYoY(growth(tk, tkP))}`)}
-        ${POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~23년차)" : "잠재 RM·MOD (15~23년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 24년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
+        ${POT_V2 ? "" : POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~23년차)" : "잠재 RM·MOD (15~23년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 24년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
       </div>
       ${IS_DEMO ? "" : (() => { const ys = local.niYear; return `<div class="card span-12"><div class="card-head"><div><h2>연도별 RM · M kit 실적 ${demoTag}</h2>
-        <div class="desc">${ys === "YTD" ? `각 연도 1~${S.month}월 동기간` : "연간"} · 막대 위 숫자 = 전년 대비 증감률 · M kit = NI 현 설치주기 첫 수시검사월(사유 구분 없음, 승강기당 1회) · *는 일부 월만 있는 해 · ${MY_FIRST}년은 공개 검사 파일 첫해라 그 전 수시가 있던 승강기도 첫 관측으로 잡혀 과대될 수 있음 · 막대를 누르면 그 연도 선택</div></div>
+        <div class="desc">${ys === "YTD" ? `각 연도 1~${S.month}월 동기간` : "연간"} · 막대 위 숫자 = 전년 대비 증감률 · M kit = NI·RM 현 설치주기 첫 적격 수시검사월(${esc(MKIT_FROM)} 이후, 사유 구분 없음, 승강기당 1회) · *는 일부 월만 있는 해 · ${MY_FIRST}년은 ${esc(MKIT_FROM.slice(5).replace("-", "/"))}부터의 부분 연도이고 그 전 수시가 있던 승강기도 첫 관측으로 잡혀 과대될 수 있음 · 막대를 누르면 그 연도 선택</div></div>
         <div class="tools"><div class="seg">${[["Y", "연간"], ["YTD", `1~${S.month}월 동기간`]].map(([k, l]) => `<button data-niyear="${k}" class="${ys === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
         <div class="chart" id="modYearly"></div></div>`; })()}
-      <div class="card span-7"><h2>월별 RM·MOD 실적 ${demoTag}</h2><div class="desc">${S.year}년 · 왼쪽 막대 RM, 오른쪽 막대 ${K_MODE ? `M kit${MK_NOTE} (T kit 추정은 기준일 물량)` : T_UNVERIFIED ? `M kit${MK_NOTE} · T kit 확인 필요` : "MOD(M kit + T kit 누적)"}${API_ON ? ` · RM ${API_NOTE}` : ""}${IAPI_ON ? ` · ${IAPI_NOTE}` : ""}</div>
+      <div class="card ${POT_V2 ? "span-12" : "span-7"}"><h2>월별 RM·MOD 실적 ${demoTag}</h2><div class="desc">${S.year}년 · 왼쪽 막대 RM, 오른쪽 막대 ${K_MODE ? `M kit${MK_NOTE} (T kit 추정은 기준일 물량)` : T_UNVERIFIED ? `M kit${MK_NOTE} · T kit 확인 필요` : "MOD(M kit + T kit 누적)"}${API_ON ? ` · RM ${API_NOTE}` : ""}${IAPI_ON ? ` · ${IAPI_NOTE}` : ""}</div>
         <div class="chart" id="modMonthly"></div>
         ${IS_DEMO ? "" : `<div class="note" id="modRmNote">${(() => { const ix = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]).filter((v) => v !== undefined); const notes = [...new Set(ix.map(rmBasis).filter(Boolean))];
-          return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>M kit 월별 실적 기간 ${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")} · M kit = NI 현 설치주기 첫 수시검사월(용도변경·민원요청·부분교체 등 사유 구분 없음, 승강기당 1회) · 기간 밖은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
-      <div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div>
+          return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>M kit 월별 실적 기간 ${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")} · M kit = NI·RM 현 설치주기 첫 적격 수시검사월(${esc(MKIT_FROM)} 이후, NI 설치 당일·RM 교체 다음 날부터, 용도변경·민원요청·부분교체 등 사유 구분 없음, 승강기당 1회, 실제 8대 안전부품 교체 여부는 확인 필요) · 기간 밖은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
+      ${POT_V2 ? [["NI", "NI 기반 잠재시장", "최초설치일 기준 만 경과연수"], ["RM", "RM 기반 잠재시장", "최근 교체 설치일 기준 만 경과연수"]].map(([o, t, d]) => `<div class="card span-6"><div class="card-head"><div><h2>${t} ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div>
+        <div class="desc">기준일 운행중 ${o} · ${d} · 주홍 15~17 / 18~20 / 21~23년 = RM·MOD 공통 잠재(${esc(MKIT_FROM)} 이후 적격 수시 미관측) · 회색 24년 이상 = RM 전용 잠재(M kit·T kit 적용 추정) · 막대를 누르면 ${SEG_VIEW() ? "세그먼트" : "건물용도"} 필터</div>
+        <div class="chart tall" id="modPot${o}"></div><div class="note" id="modPot${o}Check"></div></div>`).join("") : `<div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div>
         ${HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div>
         <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(24년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
         ${POT_UNVERIFIED ? `<div class="chart" id="modAge" style="display:none"></div><div id="modCov"></div>
-          <div class="note">대상 = 기준일 운행중·유효 ID · ${POT_SCOPE}. RM의 MOD 이력은 교체 후 수시검사. 검사 이력 ${esc((META.coverage && META.coverage.inspection || []).join("~"))}만 반영. 이력 미확인은 잠재 합계와 회색 막대에 넣지 않습니다.</div>` : `<div class="chart" id="modAge"></div>`}</div>
-      <div class="card span-7"><div class="card-head"><div><h2>제조사별 ${seg === "RM" ? "RM" : MOD_NAME} 실적과 점유율 ${demoTag}</h2>
+          <div class="note">대상 = 기준일 운행중·유효 ID · ${POT_SCOPE}. RM의 MOD 이력은 교체 후 수시검사. 검사 이력 ${esc((META.coverage && META.coverage.inspection || []).join("~"))}만 반영. 이력 미확인은 잠재 합계와 회색 막대에 넣지 않습니다.</div>` : `<div class="chart" id="modAge"></div>`}</div>`}
+      <div class="card ${POT_V2 ? "span-12" : "span-7"}"><div class="card-head"><div><h2>제조사별 ${seg === "RM" ? "RM" : MOD_NAME} 실적과 점유율 ${demoTag}</h2>
         <div class="desc">${p.label} · ${seg === "RM" ? "RM 전체" : K_MODE ? `M kit${MK_NOTE} 기준 (T kit은 기준일 추정 물량이라 기간 실적에 없음)` : T_UNVERIFIED ? `M kit${MK_NOTE} 기준 (통합 MOD 점유율은 T kit 확인 전까지 확인 필요)` : "MOD = M kit + T kit"} 기준 · 제조사는 설치 제조사</div></div>
         <div class="tools"><div class="seg">${["RM", "MOD"].map((k) => `<button data-modseg="${k}" class="${seg === k ? "on" : ""}">${k === "MOD" ? MOD_NAME : k}</button>`).join("")}</div></div></div>
         <div id="modTable"></div></div>
-      <div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
-        ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~23년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>${SEG_VIEW() ? `<div class="note" id="modSegPotCheck"></div>` : ""}`}</div>
+      ${POT_V2 ? "" : `<div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
+        ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~23년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>${SEG_VIEW() ? `<div class="note" id="modSegPotCheck"></div>` : ""}`}</div>`}
       ${HAS_SEG ? `<div class="card span-12"><h2>건물용도 세그먼트별 RM 실적 ${demoTag}</h2><div class="desc">${p.label} · 옅은 막대 ${p.cmpLabel} · APT / APT外 / STO / 확인 필요 · 누르면 세그먼트 필터${API_ON ? ` · RM ${API_NOTE}` : ""}</div>
         <div class="chart" id="modSegRm"></div><div class="note" id="modSegRmCheck"></div><div class="note">${SEG_NOTE}</div></div>` : ""}
-      ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><h2>기준일 분류표 · M kit / 잠재 추정 / 확인 필요 / T kit 추정 ${ASOF_BADGE}</h2>
-        <div class="desc">기준일 운행중 · ${POT_SCOPE} · 같은 승강기는 한 분류에만 집계 · 위 NI+RM / NI / RM 선택과 필터를 따릅니다</div><div id="modCls"></div>
-        <div class="note">관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시(교체 검사)를 빼고 그 뒤 다른 날의 수시만 MOD로 봄. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).</div></div>` : ""}`;
+      ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><div class="card-head"><div><h2>기준일 분류표 · ${POT_V2 ? "적용 추정 · RM 잠재 · MOD 잠재" : "M kit / 잠재 추정 / 확인 필요 / T kit 추정"} ${ASOF_BADGE}</h2>
+        <div class="desc">기준일 운행중 · ${POT_SCOPE} · 같은 승강기는 한 분류에만 집계 · 필터를 따릅니다</div></div>
+        ${POT_V2 && HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div><div id="modCls"></div>
+        <div class="note">${POT_V2 ? `적격 수시 = 검사종류 수시 · 검사일 ${esc(MKIT_FROM)} 이후 기준일까지(그 전 수시는 원본 보존, 판정 미사용) · NI는 최초설치일 당일부터, RM은 교체 설치일 다음 날부터 · RM 교체 전 검사는 이월하지 않음. 만 15~23년 관측 = M kit(잠재 제외), 미관측 = RM·MOD 공통 잠재. 만 24년 이상 관측 = M kit, 미관측 = T kit 추정, 둘 다 RM 전용 잠재(MOD 잠재 제외). RM 잠재 = 공통 + 24년 이상(공통 물량 1회). 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다.` : `관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시(교체 검사)를 빼고 그 뒤 다른 날의 수시만 MOD로 봄. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).`}</div></div>` : ""}`;
 
     const months = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]);
     const avail = months.filter((v) => v !== undefined);
@@ -879,9 +889,9 @@
     if (MC && document.getElementById("modCls")) document.getElementById("modCls").innerHTML = tableHtml("tCls", [
       { key: "age", label: "만 경과연수", left: true, fmt: (v, r) => `<span class="swatch" style="background:${r.gray ? "#C3CAD1" : CHART_COLORS[CHART_LABELS.indexOf(v)] || "transparent"}"></span>${esc(v)}` },
       { key: "target", label: "대상", fmt: fmtN }, { key: "rm", label: "그중 RM", fmt: fmtN }, { key: "m", label: "M kit", fmt: fmtN },
-      { key: "pot", label: "잠재 추정", fmt: fmtN }, { key: "chk", label: "확인 필요", fmt: fmtN }, { key: "k", label: "T kit 추정", fmt: fmtN },
-      { key: "o24", label: "24년+ 수시 관측", fmt: fmtN }], mcRows, { total: mcTotal });
-    chart("modAge", {
+      { key: "pot", label: POT_V2 ? "공통 잠재(미관측)" : "잠재 추정", fmt: fmtN }, { key: "chk", label: "확인 필요", fmt: fmtN }, { key: "k", label: "T kit 추정", fmt: fmtN },
+      { key: "o24", label: POT_V2 ? "24년+ M kit" : "24년+ 수시 관측", fmt: fmtN }].concat(POT_V2 ? [{ key: "rmPot", label: "RM 잠재", fmt: fmtN }, { key: "modPot", label: "MOD 잠재", fmt: fmtN }] : []), mcRows, { total: mcTotal });
+    if (document.getElementById("modAge")) chart("modAge", {
       tooltip: { trigger: "axis", formatter: (a) => {
         const i = a[0].dataIndex, v = chartV[i];
         const head = i === 3 ? (K_MODE ? `${K_LABEL} ${tipN(v)} · 잠재 제외` : `4차 정밀검사 미통과 ${tipN(v)} · 법정 조치 기한(24년) 경과, 잠재 제외`)
@@ -904,6 +914,30 @@
       document.getElementById("modSegRmCheck").innerHTML = `검산 (${p.label}): ${segCheck(sr, rm)}`;
     }
     if (POT_UNVERIFIED) return;
+    if (POT_V2) {
+      const segV2 = SEG_VIEW(), dim = segV2 ? "bseg" : "btype";
+      [["NI", ORIGIN_NI], ["RM", ORIGIN_RM]].forEach(([o, oi]) => {
+        const m2 = potAgeMap({ origin: oi }, [dim, POT_AGE]);
+        let rows = DIMS[dim].map((n, i) => ({ n, i, v: CHART_BANDS.map((k) => m2.get(`${i}|${k}`) || 0) }));
+        rows = segV2 ? SEG_ORDER.map((i) => rows[i]).reverse() : rows.filter((r) => r.v.some((x) => x)).sort((a, b) => a.v.reduce((x, y) => x + y, 0) - b.v.reduce((x, y) => x + y, 0)).slice(-12);
+        const tot = potAgeMap({ origin: oi });
+        const common = POT_BANDS.reduce((a, k) => a + (tot.get(k) || 0), 0), only = tot.get(OVER_BAND) || 0;
+        const sumC = rows.reduce((a, r) => a + r.v.slice(0, 3).reduce((x, y) => x + y, 0), 0), sumO = rows.reduce((a, r) => a + r.v[3], 0);
+        const okC = !segV2 || sumC === common, okO = !segV2 || sumO === only;
+        document.getElementById(`modPot${o}Check`).innerHTML = `공통 잠재 ${fmtNU(common, "대")} (${POT_LABELS.map((l, j) => `${l.replace("년차", "")} ${fmtN(tot.get(POT_BANDS[j]) || 0)}`).join(" · ")}) · RM 전용(24년 이상) ${fmtNU(only, "대")} · RM 잠재 ${fmtNU(common + only, "대")} · MOD 잠재 ${fmtNU(common, "대")}`
+          + (segV2 ? `<br><span class="${okC && okO ? "" : "calc-na"}">검산: 세그먼트 합 공통 ${fmtN(sumC)} · RM 전용 ${fmtN(sumO)}${okC && okO ? " 일치" : " 불일치"}</span>` : " · 상세 용도는 상위 12개만 표시");
+        chart(`modPot${o}`, {
+          tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (arr) => { const r = rows[arr[0].dataIndex]; const c = r.v.slice(0, 3).reduce((x, y) => x + y, 0);
+            return `<b>${esc(r.n)}</b> · ${o} 기반<br>공통 잠재 ${tipN(c)} · RM 전용 ${tipN(r.v[3])} · RM 잠재 ${tipN(c + r.v[3])}<br>` + arr.map((a) => `${a.marker}${a.seriesName} ${tipN(a.value)}`).join("<br>"); } },
+          legend: { top: 0, itemGap: 8, textStyle: { fontSize: 11 } },
+          grid: { left: 8, right: 20, top: 40, bottom: 8, containLabel: true },
+          xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: rows.map((r) => r.n), axisLabel: { color: "#18232D" } },
+          series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? "24년 이상 · RM 전용 잠재" : `${l.replace("년차", "년")} · 공통`, type: "bar", stack: "pot", barMaxWidth: 22, itemStyle: { color: CHART_COLORS[j] },
+            data: rows.map((r) => r.v[j]) })),
+        }, (e) => setState({ [dim]: rows[e.dataIndex].i }));
+      });
+      return;
+    }
     const segV = SEG_VIEW();
     const bdim = segV ? "bseg" : "btype";
     const bt = potAgeMap(null, [bdim, POT_AGE]);
@@ -1071,7 +1105,7 @@
       <div class="card span-5"><h2>분기별 NI 점유율 추이 ${demoTag}</h2><div class="desc">최근 8개 분기 · 주요 4개사 · *는 자료가 일부 월만 있는 분기</div>
         <div class="chart tall" id="cpTrend"></div></div>
       ${HAS_SEG && MC ? `<div class="card span-12"><h2>건물용도 세그먼트별 잠재 RM·MOD × 설치 제조사 ${demoTag}</h2>
-        <div class="desc">기준일 운행중 · ${POT_SCOPE} · 잠재 추정 15~23년차(공개 이력 수시 미관측) · 막대 = 설치 제조사 누적, 오른쪽 수치 = 세그먼트 잠재 합계 · T kit 추정(24년 이상)은 잠재 제외라 넣지 않음 · 누르면 세그먼트·제조사 필터</div>
+        <div class="desc">기준일 운행중 · ${POT_SCOPE} · ${POT_V2 ? "RM·MOD 공통 잠재 15~23년(적격 수시 미관측)" : "잠재 추정 15~23년차(공개 이력 수시 미관측)"} · 막대 = 설치 제조사 누적, 오른쪽 수치 = 세그먼트 잠재 합계 · ${POT_V2 ? "24년 이상 RM 전용 잠재는 넣지 않음" : "T kit 추정(24년 이상)은 잠재 제외라 넣지 않음"} · 누르면 세그먼트·제조사 필터</div>
         <div class="chart" id="cpSegPot"></div><div class="note" id="cpSegPotCheck"></div><div class="note">${SEG_NOTE}</div></div>` : ""}`;
     const cols = [
       { key: "rank", label: "순위" },

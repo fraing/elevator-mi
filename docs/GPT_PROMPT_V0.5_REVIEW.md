@@ -1,14 +1,15 @@
-# GPT 검토 요청 · V0.5 Service + M kit 월별 2018 확장 (2026-12-15)
+# GPT 검토 요청 · V0.5 MOD 판정·잠재시장 개편 + Service 매핑 (2026-12-15)
 
 저장소: `fraing/elevator-mi` · PR #4 (브랜치 `claude/project-thread-h2ctji`, PR #2·#3 위에 쌓임. 머지 후에는 main)
 역할: Claude = src·scripts·tests 구현 완료, GPT = docs·config 정의 검토 및 DATA_CONTRACT 갱신.
 
-## A. M kit 월별 실적 2018년 확장 (Frank 12-15 결정, 구현 완료)
-읽을 문서: `docs/CONTRACT_PROPOSAL_MKIT_MONTHLY_2018.md`
-- 결정: 수시검사 사유(용도변경·민원요청·부분교체 등)를 구분하지 않고 모두 MOD. 월별 M kit를 2018-01부터 공개, 전년 동기 비교 가능하게.
-- 요청 1: 변경안 표대로 `docs/DATA_CONTRACT.md`를 갱신(**V0.5 변경** 표시). 기존 V0.3 "월별 M kit 2026 상반기 한정", V0.7 "2026-01-01~06-30에 이미 수시가 관측된 NI 제외", 중복 제거 "34대" 문구 대체.
-- 요청 2: 변경안 "합의가 필요한 점" 4개(같은 달 NI 귀속 1,353대, 승강기당 1회 하향 편향, 2018년 과대, RM 월별 미포함)에 권장안과 근거.
-- 요청 3: `docs/PROPOSAL_MONTHLY_EXTENSION.md` 상태를 "12-15 선택지 B로 대체"로 표시.
+## A. MOD 판정 및 잠재시장 개편 (Frank 12-15 요청 = GPT 검토안, 구현 완료)
+읽을 문서: `docs/V0.5_MOD_POTENTIAL_RECONCILIATION.md`, `docs/DATA_CONTRACT.md` 상단 V0.5 블록, `docs/V0.4_MOD_SCREEN_SPEC.md` 0절, `docs/analysis/mod_potential_reconciliation_claude.csv`
+- 결과: 연령×NI/RM 표·RM 잠재 235,180·MOD 잠재 187,020·24년+ M kit 22,184/T kit 25,976·2019-03-27 이전만 관측 908대 모두 요청서 숫자와 일치.
+- 요청 1: GPT 쪽 `CONTRACT_PROPOSAL_MOD_POTENTIAL.md`·`mod_potential_reconciliation.csv`와 저장소 버전을 대조하고, 다른 문구가 있으면 DATA_CONTRACT 최종본으로 정리(Claude는 이 두 파일을 볼 수 없었음).
+- 요청 2: 월별 M kit 변경 — 공개 기간 2019-03~(이전 2018-01~), 7월 API 831(이전 785), 같은 달 NI 귀속 1,072대(연도별 NI 78~279대 감소)·RM 우선으로 M kit 미집계 313대. 이 우선순위를 유지할지 판단.
+- 요청 3: 8대 안전부품·법령 근거는 "확인 필요"로 둠. 근거 문서가 있으면 출처와 함께 제시.
+- `docs/CONTRACT_PROPOSAL_MKIT_MONTHLY_2018.md`는 대체됨으로 표시했음(검토 불필요).
 
 ## B. V0.5 Service 유지관리업체 매핑 (구현 완료, 매핑표 미변경)
 읽을 문서: `docs/V0.5_SERVICE_RECONCILIATION.md` 3절, `docs/analysis/maintainer_merge_candidates.csv`, `docs/analysis/maintainer_top_raw_names.csv`

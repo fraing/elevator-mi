@@ -35,7 +35,7 @@ const { chromium } = require('playwright-core');
     out.mkit2025 = k.find((t) => t.startsWith('MOD M kit')).split('\n')[1];
     const tr = echarts.getInstanceByDom(document.getElementById('ovTrend')).getOption();
     const mk = tr.series.find((s) => s.name === 'M kit'); const xs = tr.xAxis[0].data;
-    out.trendMkitAllNumbers = xs.map((x, i) => [x, mk.data[i]]).every(([, v]) => typeof v === 'number');
+    out.trendMkitAllNumbers = xs.map((x, i) => [x, mk.data[i]]).every(([, v]) => typeof v === 'number');  // 최근 24개월(2019-03 이후)
     E.setState({ page: 'mod' });
     const mm = echarts.getInstanceByDom(document.getElementById('modMonthly')).getOption();
     out.modSeries = mm.series.map((s) => s.name);
@@ -44,7 +44,8 @@ const { chromium } = require('playwright-core');
     const yi = my.xAxis[0].data.findIndex((x) => x.startsWith('2025'));
     const mks = my.series.find((s) => s.name.startsWith('M kit')); out.modYearly2025 = mks.data[yi] && mks.data[yi].value;
     out.modYearlyMatchesKpi = String(out.modYearly2025.toLocaleString('ko-KR')) + '대' === out.mkit2025;
-    out.modYearly2018 = mks.data[my.xAxis[0].data.findIndex((x) => x.startsWith('2018'))].value;
+    out.modYearly2018 = mks.data[my.xAxis[0].data.findIndex((x) => x.startsWith('2018'))];  // 2026-12-15: M kit 2019-03부터 → 2018 없음(null)
+    out.modYearly2019 = mks.data[my.xAxis[0].data.findIndex((x) => x.startsWith('2019'))].value;
     E.setState({ page: 'ni', year: 2026, month: 6, mode: 'YTD' });
     const tot0 = E.csv.rows.find((r) => r.maker === '전체 시장').cur;
     E.setState({ maker: 1 });

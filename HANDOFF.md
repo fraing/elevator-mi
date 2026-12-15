@@ -1,6 +1,15 @@
 # HANDOFF
 
-## 현재 상태 (2026-12-15 오전, Claude) · M kit 월별 2018년 확장
+## 현재 상태 (2026-12-15 오후, Claude) · MOD 판정 및 잠재시장 개편 (V0.5, PR #4)
+- Frank 12-15 "MOD 판정 및 잠재시장 개편 요청" 구현. 아래 오전 "2018년 확장" 절을 대체
+- M kit 적격 수시 = 2019-03-28 이후(`MKIT_FROM`). 그 전 수시는 원본 보존·판정 미사용(908대 = 15~23년 356 + 24년+ 552). NI는 설치일 당일부터, RM은 교체 다음 날부터. 현 주기 첫 적격일 = M kit 적용 추정일, 월별 M kit = 그 월(최초 관측월)
+- 24년+ 관측도 M kit(22,184) + RM 잠재, 24년+ 미관측 = T kit 추정(25,976) + RM 잠재. 15~23 미관측 = RM·MOD 공통 잠재, 확인 필요는 파일 공백일 때만(현재 0). 저장: mclass 6값 + `metadata.mclass_meta`(apply·rm_potential·mod_potential), `metadata.mkit_from`
+- 결과: RM 잠재 235,180(NI 218,376/RM 16,804), MOD 잠재 187,020(171,130/15,890). 요청서 표와 전부 일치. 월별 MOD_M 2019-03~, 7월 API M kit 831(6월까지 적격 수시 있던 570 제외, 이전 785). 같은 달 NI 귀속 1,072 · RM 우선 313
+- 화면: RM·MOD 탭 KPI RM 잠재·MOD 잠재, NI 기준/RM 기준 잠재 차트 분리(15~17/18~20/21~23 공통, 24년+ 회색 RM 전용), 분류표 origin 전환
+- 문서: `docs/V0.5_MOD_POTENTIAL_RECONCILIATION.md`, `docs/analysis/mod_potential_reconciliation_claude.csv`, DATA_CONTRACT 상단 V0.5 블록, `docs/V0.4_MOD_SCREEN_SPEC.md` 0절. GPT 원본 계약안·대조 CSV(/workspace/output/mod-2019/)는 이 환경에서 못 열어 요청서 표와 대조
+- 검증: tests/test_mod_boundaries.py(2019-03-27/28, 만 23/24, RM 당일/다음 날) 외 전체 테스트·UI 테스트 ALL MATCH
+
+## (대체됨 → 위 12-15 오후 절) 2026-12-15 오전 · M kit 월별 2018년 확장
 - Frank 12-15 결정: 수시 사유 구분 없이 모두 MOD, M kit 월별 2018-01부터(전년 동기 비교). 12-14 "현행 유지" 대체
 - 구현: 월별 MOD_M = NI 현 주기 관측창 첫 수시(_hocc) 월, event_coverage MOD_M 2018-01~, API 7월은 2018~ 관측분 제외(785→767), recon monthly_units 전체 월. 화면: RM·MOD 탭 "연도별 RM · M kit 실적"(연간/동기간, 전년 대비)
 - 영향: 같은 달 NI 귀속으로 연도별 NI 78~279대 감소(총 1,353), 2026 H1 M kit 5,782→5,238

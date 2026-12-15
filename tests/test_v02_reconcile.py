@@ -101,15 +101,15 @@ def synthetic():
     assert q["archive"]["gaps"] == [["2019-01-01", "2025-12-31"]], q["archive"]
     assert q["occasional_before_cycle_rows"] == 1                                     # B5 교체 전 수시 이월 안 함
     T = {(c["age"], c["origin"]): c for c in r["class_table"]}
-    assert T[("18~20년", "NI")]["m_kit"] == 1                                           # B1
+    # 2026-12-15 개편: 적격 수시는 2019-03-28 이후만, 필요한 관측 범위 = max(2019-03-28, 설치일)~기준일이 파일로 덮여야 함 (합성 표본은 2019~2025 공백)
+    assert T[("18~20년", "NI")]["m_kit"] == 0 and T[("18~20년", "NI")]["check"] == 1   # B1: 2018-03 수시는 판정 미사용, 공백 → 확인 필요
     assert T[("21~23년", "NI")]["check"] == 1                                           # B2 (공백)
-    assert T[("15~17년", "NI")]["potential"] == 1                                       # B3
-    assert T[("15~17년", "RM")]["m_kit"] == 1                                           # B4
+    assert T[("15~17년", "NI")]["check"] == 1                                           # B3 (공백)
+    assert T[("15~17년", "RM")]["m_kit"] == 0 and T[("15~17년", "RM")]["check"] == 1   # B4: 2018-04 수시 판정 미사용
     assert T[("24년 이상", "NI")]["t_kit"] == 1 and T[("24년 이상", "NI")]["observed_24"] == 1, T[("24년 이상", "NI")]  # A4 / A2
     mt = r["mkit_first_observed"]["totals"]
-    assert (mt["NI_new"], mt["RM_new"]) == (1, 1), mt
-    assert sum(v["MOD_M"] for v in mu.values()) == 3 and mu["2018-03"]["MOD_M"] == 1    # 2026-12-15: 과거 파일 첫 관측(B1 2018-03)도 월별 실적
-    assert sum(v["MOD_M"] for k, v in mu.items() if k < "2026-01") == 1                # RM(B4)은 월별 M kit에 넣지 않음 (NI만)
+    assert (mt["NI_new"], mt["RM_new"]) == (0, 0), mt                                  # 2019-03-28 이전 관측만 있던 B1·B4는 M kit 아님
+    assert sum(v["MOD_M"] for v in mu.values()) == 2 and mu["2018-03"]["MOD_M"] == 0    # 2019-03-28 이전 수시는 월별 M kit에도 없음
     print("synthetic OK")
 
 
@@ -117,8 +117,8 @@ def synthetic():
 EXPECTED_PROJECT = {
     "running_units": 836876, "scope_excluded_install_rows": 42010, "scope_excluded_inspect_rows": 24597,
     # M kit: 2026-12-15 Frank 결정 후 = NI 현 주기 관측창(2018~)의 첫 수시 월 (이전 H1 전용 값 1199/706/860/1139/835/1043)
-    "monthly_units": {"2026-01": (1600, 944, 765), "2026-02": (1268, 808, 645), "2026-03": (1464, 1035, 850),
-                      "2026-04": (1540, 1680, 1127), "2026-05": (1378, 1600, 829), "2026-06": (1351, 1673, 1022)},
+    # 2026-12-15 개편 후 M kit = NI·RM 첫 적격 수시(2019-03-28~) 월. 12-14 H1 전용 1199/706/860/1139/835/1043, 12-15 오전 2018~NI 765/645/850/1127/829/1022
+    "monthly_units": {"2026-01": (1600, 944, 788), "2026-02": (1268, 808, 669), "2026-03": (1464, 1035, 882), "2026-04": (1540, 1680, 1157), "2026-05": (1378, 1600, 915), "2026-06": (1351, 1673, 1123)},
 }
 
 # 과거 검사 이력 (HISTORY_COVERAGE_REVIEW.md, 2026-12-14)
@@ -139,21 +139,21 @@ EXPECTED_FILES = {
     "20260630": (621528, 0, 621528, 620937, 474864, 591, 483, "2026-01-01", "2026-06-30", "utf-8-sig", 11),
 }
 # (연령, origin) → (대상, M kit, 잠재 추정, 확인 필요, T kit 추정, 24년+ 수시 관측)
+# 2026-12-15 MOD 판정 개편 대조값 (GPT 요청서 4절): 적격 수시 2019-03-28~, RM 교체 다음 날부터, 2017년 도달 공백 확인 필요 폐지
+# (대상, M kit, 공통 잠재, 확인 필요, T kit 추정, 24년+ M kit)
 EXPECTED_CLASS = {
-    ("15~17년", "NI"): (57854, 664, 57190, 0, 0, 0), ("15~17년", "RM"): (9267, 145, 9122, 0, 0, 0),
-    ("18~20년", "NI"): (59011, 915, 58096, 0, 0, 0), ("18~20년", "RM"): (5579, 205, 5374, 0, 0, 0),
-    ("21~23년", "NI"): (59505, 3981, 48789, 6735, 0, 0), ("21~23년", "RM"): (1703, 345, 1232, 126, 0, 0),
-    ("15~17년", "합계"): (67121, 809, 66312, 0, 0, 0), ("18~20년", "합계"): (64590, 1120, 63470, 0, 0, 0),
-    ("21~23년", "합계"): (61208, 4326, 50021, 6861, 0, 0),
-    ("24년 이상", "NI"): (47246, 0, 0, 0, 24884, 22362), ("24년 이상", "RM"): (914, 0, 0, 0, 540, 374),
-    ("24년 이상", "합계"): (48160, 0, 0, 0, 25424, 22736),
+    ("15~17년", "NI"): (57854, 550, 57304, 0, 0, 0), ("15~17년", "RM"): (9267, 135, 9132, 0, 0, 0),
+    ("18~20년", "NI"): (59011, 844, 58167, 0, 0, 0), ("18~20년", "RM"): (5579, 196, 5383, 0, 0, 0),
+    ("21~23년", "NI"): (59505, 3846, 55659, 0, 0, 0), ("21~23년", "RM"): (1703, 328, 1375, 0, 0, 0),
+    ("15~17년", "합계"): (67121, 685, 66436, 0, 0, 0), ("18~20년", "합계"): (64590, 1040, 63550, 0, 0, 0),
+    ("21~23년", "합계"): (61208, 4174, 57034, 0, 0, 0),
+    ("24년 이상", "NI"): (47246, 0, 0, 0, 25432, 21814), ("24년 이상", "RM"): (914, 0, 0, 0, 544, 370),
+    ("24년 이상", "합계"): (48160, 0, 0, 0, 25976, 22184),
 }
+EXPECTED_PRE_CUTOFF_ONLY = {"15~23년": 356, "24년 이상": 552, "all": 908}
 # 최초 관측 연도 → (NI 이동, RM 이동, NI 신규, RM 신규)
-EXPECTED_MKIT_YEAR = {"2018": (5, 0, 279, 41), "2019": (2, 1, 377, 29), "2020": (2, 1, 252, 41), "2021": (3, 0, 265, 41),
-                      "2022": (1, 0, 347, 33), "2023": (0, 0, 462, 79), "2024": (2, 0, 913, 79), "2025": (68, 16, 1532, 129)}
-EXPECTED_CHECKS = {"window_occasional_rows_15_23": {"NI": 8151, "RM": 1046, "all": 9197},
-                   "window_occasional_rows_before_15": {"NI": 1561, "RM": 268, "all": 1829}, "units_only_before_15": 1099,
-                   "anniv_2017_units": {"NI": 7756, "RM": 160}, "anniv_2017_unobserved": {"NI": 6735, "RM": 126}}
+EXPECTED_MKIT_YEAR = {"2019": (2, 1, 304, 26), "2020": (2, 1, 256, 42), "2021": (3, 0, 269, 41), "2022": (1, 0, 351, 33), "2023": (0, 0, 467, 82), "2024": (2, 0, 925, 80), "2025": (69, 16, 1535, 132), "2026": (0, 0, 0, 0)}  # 2026-12-15 관측창 2019-03-28~
+EXPECTED_CHECKS = {"window_occasional_rows_15_23": {"NI": 7575, "RM": 969, "all": 8544}, "window_occasional_rows_before_15": {"NI": 1088, "RM": 198, "all": 1286}, "units_only_before_15": 798, "anniv_2017_units": {"NI": 7756, "RM": 160}, "anniv_2017_unobserved": {"NI": 6756, "RM": 129}}  # 2026-12-15 관측창 2019-03-28~
 
 
 def check_all_products(r):
@@ -210,11 +210,17 @@ def check_project(r):
     # 2026-12-15 M kit 월별 2018~: 정제 원본(NI · 현 주기 첫 수시월)으로 다시 센 값 = 월별 MOD_M (스냅샷 기간 2018-01~2026-06)
     cp = os.path.join(ROOT, "data", "processed", "installations_clean.csv.gz")
     if os.path.exists(cp):
-        c = pd.read_csv(cp, dtype=str, keep_default_na=False, usecols=["origin", "현 주기 최초 관측 수시검사일(2018~)"])
-        want = c.loc[(c["origin"] == "0") & (c["현 주기 최초 관측 수시검사일(2018~)"] != ""), "현 주기 최초 관측 수시검사일(2018~)"].str[:7].value_counts()
+        c = pd.read_csv(cp, dtype=str, keep_default_na=False, usecols=["origin", "설치일자", "현 주기 첫 적격 수시검사일(2019-03-28~)"])
+        f = c["현 주기 첫 적격 수시검사일(2019-03-28~)"]
+        sel = c["origin"].isin(["0", "1"]) & (f != "") & ~((c["origin"] == "1") & (c["설치일자"].str[:7] == f.str[:7]))  # RM 설치월과 같으면 RM 우선
+        want = f[sel].str[:7].value_counts()
         for ym, v in r["monthly_units"].items():
             if ym <= "2026-06" and v["MOD_M"] != int(want.get(ym, 0)): bad.append(f"M kit 재집계 {ym} {v['MOD_M']} != {int(want.get(ym, 0))}")
-        if not any(ym < "2026-01" and v["MOD_M"] for ym, v in r["monthly_units"].items()): bad.append("M kit 2018~2025 월별 없음")
+        if any(v["MOD_M"] for ym, v in r["monthly_units"].items() if ym < "2019-03"): bad.append("2019-03 이전 M kit 있음")
+    qp = os.path.join(ROOT, "data", "processed", "quality.json")
+    if os.path.exists(qp):
+        pc = json.load(open(qp, encoding="utf-8")).get("mkit_pre_cutoff_only_units")
+        if pc != EXPECTED_PRE_CUTOFF_ONLY: bad.append(f"2019-03-27까지만 관측 {pc} != {EXPECTED_PRE_CUTOFF_ONLY}")
     return bad
 
 

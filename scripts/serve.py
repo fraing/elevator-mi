@@ -37,17 +37,17 @@ class Job:
         self.lines = []
         self.result = None
 
-    def start(self, env, collect=True):
+    def start(self, env, collect=True, drive=True):
         with self.lock:
             if self.running:
                 return False
             self.running, self.lines, self.result = True, [], None
-        threading.Thread(target=self._run, args=(env, collect), daemon=True).start()
+        threading.Thread(target=self._run, args=(env, collect, drive), daemon=True).start()
         return True
 
-    def _run(self, env, collect):
+    def _run(self, env, collect, drive):
         try:
-            rec = W.update(ask_key=False, env=env, log=self._log, collect=collect)
+            rec = W.update(ask_key=False, env=env, log=self._log, collect=collect, skip_drive=not drive)
             self.result = {k: rec.get(k) for k in ("ok", "error", "end", "summary", "drive_error")}
         except Exception as e:  # noqa  update가 잡지 못한 오류
             self.result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -96,7 +96,7 @@ def make_handler(state):
                 return self._send(200, html, "text/html; charset=utf-8")
             if path == "/api/status":
                 s = W.status()
-                s.update(running=state["job"].running, has_key=state["has_key"])
+                s.update(running=state["job"].running, has_key=state["has_key"], drive_ready=W.drive_ready())
                 return self._send(200, s)
             if path == "/api/progress":
                 q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&") if "=" in x) if "?" in self.path else {}
@@ -114,7 +114,12 @@ def make_handler(state):
                 return self._send(404, {"error": "not found"})
             if not state["has_key"]:
                 return self._send(400, {"error": "인증키 없이 연 서버입니다. 창을 닫고 키를 넣어 다시 여세요."})
-            if not state["job"].start(state["env"]):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                opts = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            except ValueError:
+                opts = {}
+            if not state["job"].start(state["env"], drive=opts.get("drive", True) is not False):
                 return self._send(409, {"error": "이미 업데이트 중입니다."})
             return self._send(202, {"started": True})
     return H

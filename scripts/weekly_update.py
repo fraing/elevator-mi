@@ -42,6 +42,7 @@ PUB = os.path.join(ROOT, "data", "public")
 PREV = os.path.join(ROOT, "data", "public_prev")
 RUNS = os.path.join(ROOT, "data", "api_runs")
 KEY_ENVS = ("DATA_GO_KR_SERVICE_KEY", "DATA_GO_KR_INSTALL_KEY", "DATA_GO_KR_INSPECT_KEY")
+DRIVE_TIMEOUT = int(os.environ.get("ELEVATOR_DRIVE_TIMEOUT", "300"))  # Drive 업로드 최대 대기(초). 넘으면 경고만
 MAX_SPAN_DAYS = 21  # 이보다 긴 구간은 소급 수집으로 보고 --allow-backfill 없이는 멈춘다
 
 
@@ -84,6 +85,12 @@ def status(today=None):
             "up_to_date": fresh, "ref_ready": bool(ref), "last_run": _last_run()}
 
 
+def drive_ready():
+    """Drive 로그인 정보가 있는지 (drive_sync.py auth를 한 적이 있는지)."""
+    home = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.exists(os.path.join(os.environ.get("ELEVATOR_DRIVE_HOME") or os.path.join(home, "elevator-mi"), "drive_token.json"))
+
+
 def _last_run():
     if not os.path.isdir(RUNS):
         return None
@@ -91,21 +98,29 @@ def _last_run():
     if not xs:
         return None
     r = read_json(os.path.join(RUNS, xs[-1]), {})
-    return {k: r.get(k) for k in ("started_at", "finished_at", "ok", "end", "error", "summary")}
+    return {k: r.get(k) for k in ("started_at", "finished_at", "ok", "end", "error", "summary", "drive_error")}
 
 
-def run(cmd, log, env=None):
+def run(cmd, log, env=None, timeout=None):
     """하위 스크립트를 실행하며 출력 줄을 바로 전달한다 (화면 진행 표시용). 실패하면 Stop."""
     log(f"$ {' '.join(os.path.relpath(c, ROOT) if os.path.isabs(c) and c.startswith(ROOT) else c for c in cmd[1:])}")
     env = dict(env if env is not None else os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, encoding="utf-8", errors="replace")
     out = []
+    killer = None
+    if timeout:  # 응답 없는 외부 서비스(Drive 등)에 묶이지 않게 시간 제한
+        import threading
+        killer = threading.Timer(timeout, p.kill)
+        killer.start()
     for line in p.stdout:
         line = line.rstrip("\r\n")
         out.append(line)
         log("  " + line)
-    if p.wait() != 0:
+    p.wait()
+    if killer:
+        killer.cancel()
+    if p.returncode != 0:
         raise Stop(f"{os.path.basename(cmd[1])} {cmd[2] if len(cmd) > 2 else ''} 실패 (종료 코드 {p.returncode})")
     return "\n".join(out)
 
@@ -240,12 +255,13 @@ def update(end=None, allow_backfill=False, ask_key=True, skip_drive=False, log=p
                           "install_rows": info["rows"], "mkit": mk.get("final"), "api_through": info["api_end"]}
         L("반영 요약: " + ", ".join(f"{ym} NI {v.get('NI', 0):,}·RM {v.get('RM', 0):,}·M kit {v.get('MOD_M', 0):,}"
                                    for ym, v in rec["summary"]["monthly"].items()))
-        if not skip_drive:
-            home = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-            if os.path.exists(os.path.join(os.environ.get("ELEVATOR_DRIVE_HOME") or os.path.join(home, "elevator-mi"), "drive_token.json")):
+        if skip_drive:
+            L("Drive 업로드 끔 → 건너뜁니다 (자료는 PC 작업 폴더에 있음).")
+        else:
+            if drive_ready():
                 try:
-                    run([PY, os.path.join(HERE, "drive_sync.py"), "push"], L)
-                except Stop as e:
+                    run([PY, os.path.join(HERE, "drive_sync.py"), "push"], L, timeout=DRIVE_TIMEOUT)
+                except Exception as e:  # Drive가 막히거나 응답이 없어도 반영은 끝난 상태로 둔다
                     L(f"경고: Drive 업로드 실패({e}). 대시보드 반영은 끝났고, 다음 실행 때 다시 올립니다.")
                     rec["drive_error"] = str(e)
             else:

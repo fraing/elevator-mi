@@ -68,12 +68,12 @@ def run():
         and meta[2] == {"apply": "공개 이력 미관측", "rm_potential": True, "mod_potential": True} and not meta[1]["rm_potential"]
     fails += not ok
     print(("PASS " if ok else "FAIL ") + "mclass_meta: 24년+ = 적용 추정(M kit/T kit) + RM 잠재, 15~23 미관측 = RM·MOD 공통 잠재")
-    # 월별 M kit: 2019-03-28 첫 적격 수시만 2019-03에 (03-27은 없음), RM 다음 날 수시는 같은 달 RM 설치와 겹쳐 RM 우선
+    # 월별 M kit: 2019-03-28 첫 적격 수시만 2019-03에 (03-27은 없음). V0.5 검수: 같은 달 RM·NI 설치와 겹쳐도 유형별로 각자 셈
     mu = res["recon"]["monthly_units"]
     m3 = mu["2019-03"]["MOD_M"]
-    ok = m3 == 2 and md["event_coverage"]["MOD_M"][0] == "2019-03" and mu["2020-05"]["RM"] == 3 and mu["2020-05"]["MOD_M"] == 1
+    ok = m3 == 2 and md["event_coverage"]["MOD_M"][0] == "2019-03" and mu["2020-05"]["RM"] == 3 and mu["2020-05"]["MOD_M"] == 2
     fails += not ok
-    print(("PASS " if ok else "FAIL ") + f"월별 M kit 2019-03 = {m3} (C0328·C0327B), 2020-05 RM {mu['2020-05']['RM']} · M kit {mu['2020-05']['MOD_M']}(N_DAY0만, R_DAY1은 RM 우선) · coverage {md['event_coverage']['MOD_M']}")
+    print(("PASS " if ok else "FAIL ") + f"월별 M kit 2019-03 = {m3} (C0328·C0327B), 2020-05 RM {mu['2020-05']['RM']} · M kit {mu['2020-05']['MOD_M']}(N_DAY0·R_DAY1, 유형별 보존) · coverage {md['event_coverage']['MOD_M']}")
     q = res["quality"]["mkit_pre_cutoff_only_units"]
     ok = q == {"15~23년": 1, "24년 이상": 1, "all": 2}
     fails += not ok

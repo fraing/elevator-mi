@@ -82,7 +82,7 @@ def synthetic():
     res = b.build([zp], [hp, cp], "2026-06-30", os.path.join(d, "out"))
     r, q = res["recon"], res["quality"]
     mu = r["monthly_units"]
-    assert mu["2026-03"]["MOD_M"] == 1 and mu["2026-03"]["NI"] == 0, mu["2026-03"]   # 같은 월 NI→M kit
+    assert mu["2026-03"]["MOD_M"] == 1 and mu["2026-03"]["NI"] == 1, mu["2026-03"]   # 같은 월 NI·M kit 유형별 보존 (V0.5 검수)
     assert mu["2026-04"]["MOD_M"] == 1, mu["2026-04"]                                # 4/8 후속검사로 이동하지 않음
     assert mu["2026-02"]["RM"] == 1
     assert sum(v["MOD_T"] for v in mu.values()) == 0                                  # T kit 생성 안 함
@@ -118,7 +118,8 @@ EXPECTED_PROJECT = {
     "running_units": 836876, "scope_excluded_install_rows": 42010, "scope_excluded_inspect_rows": 24597,
     # M kit: 2026-12-15 Frank 결정 후 = NI 현 주기 관측창(2018~)의 첫 수시 월 (이전 H1 전용 값 1199/706/860/1139/835/1043)
     # 2026-12-15 개편 후 M kit = NI·RM 첫 적격 수시(2019-03-28~) 월. 12-14 H1 전용 1199/706/860/1139/835/1043, 12-15 오전 2018~NI 765/645/850/1127/829/1022
-    "monthly_units": {"2026-01": (1600, 944, 788), "2026-02": (1268, 808, 669), "2026-03": (1464, 1035, 882), "2026-04": (1540, 1680, 1157), "2026-05": (1378, 1600, 915), "2026-06": (1351, 1673, 1123)},
+    # 12-15 V0.5 검수: 유형별 보존(ID·월·유형). 우선순위 귀속 때 값 1600/1268/1464/1540/1378/1351 · M kit 915/1123
+    "monthly_units": {"2026-01": (1602, 944, 788), "2026-02": (1271, 808, 669), "2026-03": (1471, 1035, 882), "2026-04": (1551, 1680, 1157), "2026-05": (1379, 1600, 916), "2026-06": (1361, 1673, 1125)},
 }
 
 # 과거 검사 이력 (HISTORY_COVERAGE_REVIEW.md, 2026-12-14)
@@ -212,7 +213,7 @@ def check_project(r):
     if os.path.exists(cp):
         c = pd.read_csv(cp, dtype=str, keep_default_na=False, usecols=["origin", "설치일자", "현 주기 첫 적격 수시검사일(2019-03-28~)"])
         f = c["현 주기 첫 적격 수시검사일(2019-03-28~)"]
-        sel = c["origin"].isin(["0", "1"]) & (f != "") & ~((c["origin"] == "1") & (c["설치일자"].str[:7] == f.str[:7]))  # RM 설치월과 같으면 RM 우선
+        sel = c["origin"].isin(["0", "1"]) & (f != "")  # V0.5 검수: 설치월과 같아도 유형별 보존(우선순위 귀속 없음)
         want = f[sel].str[:7].value_counts()
         for ym, v in r["monthly_units"].items():
             if ym <= "2026-06" and v["MOD_M"] != int(want.get(ym, 0)): bad.append(f"M kit 재집계 {ym} {v['MOD_M']} != {int(want.get(ym, 0))}")

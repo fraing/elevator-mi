@@ -2,7 +2,7 @@
 
 1) 판정 함수 단위 사례 (원천 파일 없이 실행)
 2) 원천 대·소분류 전 조합 매핑 확인 (설치 CSV·설치정보 API가 있으면)
-3) 빌드 결과: 전체 = APT + APT外 + STO + 확인 필요, V0.7 검산 기준(운행중 836,876 · 7월 NI 1,397 · RM 1,219 · M kit 831, 2026-12-15 MOD 개편: NI·RM, 6월까지 적격 수시 있던 ID 제외 · 변경 전 785)
+3) 빌드 결과: 전체 = APT + APT外 + STO + 확인 필요, V0.7 검산 기준(운행중 836,876 · 7월 NI 1,403(V0.5 검수 유형별 보존, 이전 1,397) · RM 1,219 · M kit 831, 2026-12-15 MOD 개편: NI·RM, 6월까지 적격 수시 있던 ID 제외 · 변경 전 785)
 
 실행: python tests/test_building_segment.py
 """
@@ -94,7 +94,7 @@ else:
     # 7월 (V0.7 검산 기준)
     jul = R["events_by_month_recent"].get("2026-07")
     if jul:
-        for k, want in (("NI", 1397), ("RM", 1219), ("MOD_M", 831)):
+        for k, want in (("NI", 1403), ("RM", 1219), ("MOD_M", 831)):
             got = sum(jul[k].values())
             check(f"2026-07 {k} {want:,} = 세그먼트 합", got == want, jul[k])
     # 이벤트 큐브: 세그먼트를 빼고 합치면 기존 차원 합과 같고, 세그먼트 합 = 전체

@@ -15,7 +15,7 @@
   24년 이상 + 미관측 → T kit 추정(잠재 제외), 24년 이상 + 관측 → 별도 진단.
   공개 파일 미관측은 설치주기 전체 부재 입증이 아니다 (mod_hist 0 을 부여하지 않음).
 - T kit은 기준일 추정 물량만 (정밀검사 누적 회차 조건 폐기). MOD_T 월별 이벤트는 생성하지 않는다.
-- 월별 중복 제거: (승강기고유번호, 이벤트월), 우선순위 RM → MOD_M → MOD_T → NI.
+- 월별 중복 제거: (승강기고유번호, 이벤트월, 유형). 유형 간 귀속 없음(V0.5 검수, 12-15). 설치 API 안의 NI·RM·분류 불가는 (고유번호, 월) 1건.
 - 월별 시장 실적에는 운행 상태 필터를 적용하지 않는다.
 - 검사 원본은 파일별로 공란 행(모든 열 공백) 제외, 인코딩(UTF-8 BOM / CP949)·날짜 형식(YYYY-MM-DD / YYYYMMDD)·
   열 구성·결합 행 수를 전국 설치 스냅샷(제품 범위 적용 전) 기준으로 기록한다.
@@ -592,7 +592,10 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     pre = len(ev)
     overlap = ev[ev.duplicated(["_id", "ym"], keep=False)].sort_values("_p")
     Q["event_same_month_overlaps"] = overlap.groupby(["_id", "ym"])["kind"].apply(lambda x: "+".join(sorted(x))).value_counts().to_dict()
-    ev = ev.sort_values("_p").drop_duplicates(["_id", "ym"], keep="first")
+    # V0.5 검수(GPT V0.5_REVIEW 2절, Frank 12-15 승인): 유형 간 우선순위 귀속을 하지 않는다.
+    # NI·RM = 설치월, M kit = 첫 적격 수시월을 유형별로 각자 센다. 중복 제거 키 = (고유번호, 월, 유형).
+    # 같은 (고유번호, 월)의 유형 겹침은 event_same_month_overlaps에 진단으로만 남긴다.
+    ev = ev.sort_values("_p").drop_duplicates(["_id", "ym", "kind"], keep="first")
     Q["event_dedup_removed"] = pre - len(ev)
     attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]]
     ev = ev.join(attrs, on="_id")
@@ -606,7 +609,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             pre_n = len(api_ev)
             dup = api_ev[api_ev.duplicated(["_id", "ym"], keep=False)]
             mk_info["same_month_overlaps"] = dup.groupby(["_id", "ym"])["kind"].apply(lambda x: "+".join(sorted(x))).value_counts().to_dict()
-            api_ev = api_ev.sort_values("_p").drop_duplicates(["_id", "ym"], keep="first")
+            api_ev = api_ev.sort_values("_p").drop_duplicates(["_id", "ym", "kind"], keep="first")
             mk_info["dedup_removed"] = int(pre_n - len(api_ev))
             mk_info["monthly_final"] = {ym: int(((api_ev["ym"] == ym) & (api_ev["kind"] == "MOD_M")).sum()) for ym in api_info["months"]}
             for k in ("NI", "RM", "UNCLASSIFIED"):
@@ -798,8 +801,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             "RM": {"status": "확정", "basis": f"최초설치일자 ≠ 설치일자, 설치일자 월의 승강기 대수 · 설치 스냅샷 {as_of_ts.date()} 현존분 {months[0]}~{ev_months[-1]}"
                    + (f" · {api_range} 설치정보 API 수집분 · 추후 변경 가능" if api_info else "") + " · 연도 구간별 검사 근거는 RM 차트 각주"},
             "MOD_M": {"status": "최초 관측월", "basis": f"월별 실적 = NI·RM 현 설치주기의 첫 적격 수시검사일 월, 승강기당 1회. 적격 = 검사종류 수시 · 검사일 {Q['mkit_from']} 이후(그 전 수시는 원본 보존, 판정 미사용) · NI는 최초설치일 당일부터, RM은 교체 설치일 다음 날부터. "
-                      f"설치수시구분(용도변경·민원요청·부분교체 등)은 구분하지 않음. 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. {Q['mkit_from'][:7]}은 {Q['mkit_from'][8:]}일부터의 부분 월. 같은 달 NI 설치와 겹치면 월별 중복 제거(MOD_M 우선), RM 설치와 겹치면 RM 우선 (2026-12-15)" + mk_note},
-            "MOD_T": {"status": "추정", "basis": "기준일 운행중 NI·RM 만 24년 이상 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측. 2018년 이전 공백 있음. 잠재 합계 제외. 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-14)"},
+                      f"설치수시구분(용도변경·민원요청·부분교체 등)은 구분하지 않음. 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. {Q['mkit_from'][:7]}은 {Q['mkit_from'][8:]}일부터의 부분 월이라 전년 동월 비교 시 주의. NI·RM 설치와 같은 달이어도 유형별로 각자 셈(유형 간 귀속 없음, 2026-12-15 V0.5 검수)" + mk_note},
+            "MOD_T": {"status": "추정", "basis": f"기준일 운행중 NI·RM 만 24년 이상 · {Q['mkit_from']} 이후 현 설치주기 적격 수시 미관측. RM 전용 잠재(MOD 잠재 제외). 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-15)"},
             "potential": {"status": "추정", "basis": f"운행중 NI·RM(NI 최초설치일·RM 교체일 기준 만 경과연수). 공통 잠재(RM·MOD) = 만 15~23년 · {Q['mkit_from']}~{Q['inspect_coverage'][1]} 현 설치주기 적격 수시 미관측. 만 24년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재. 총량은 공통 물량 1회. 설치주기 전체 부재 입증 아님 (2026-12-15)"},
         },
         "coverage": {"inspection": Q["inspect_coverage"], "files": Q["inspect_files"]},

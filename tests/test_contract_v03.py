@@ -43,7 +43,7 @@ check("setup_by_year 필드", all(set(r) == {"year", "subtype", "codes", "NI", "
 check("합격 허용 목록", NV["pass_values"] == ["합격", "보완후합격"], NV.get("pass_values"))
 check("합격 규칙 기존 문자열 방식과 동일", NV["pass_rule_check"]["disagree"] == 0 and NV["pass_rule_check"]["exact"] == NV["pass_rule_check"]["legacy_string"], NV.get("pass_rule_check"))
 # V0.3 연도별 NI (docs/V0.3_NI_RECONCILIATION.md 4절)
-EXP_NI = {"2018": 41743, "2019": 35686, "2020": 30888, "2021": 31110, "2022": 32016, "2023": 29034, "2024": 26413, "2025": 20117, "2026": 8601}
+EXP_NI = {"2018": 41743, "2019": 35686, "2020": 30888, "2021": 31110, "2022": 32016, "2023": 29034, "2024": 26413, "2025": 20117, "2026": 8635}
 ni = K.index("NI"); y = {}
 api_m = {}
 for i in range(E["length"]):
@@ -52,15 +52,8 @@ for i in range(E["length"]):
             api_m[months[d["ym"][i]]] = api_m.get(months[d["ym"][i]], 0) + d["n"][i]
         else:
             y[months[d["ym"][i]][:4]] = y.get(months[d["ym"][i]][:4], 0) + d["n"][i]
-# 2026-12-15: M kit 월별이 2018년부터 생기면서, 설치월에 첫 수시가 있는 NI는 월별 중복 제거(MOD_M 우선)로 M kit에 귀속된다.
-# 월별 NI + 같은 달 M kit 귀속 = 스냅샷 NI(EXP_NI, 2026은 귀속 34 포함 전 8,635)
-import pandas as _pd
-_c = _pd.read_csv(P("data", "processed", "installations_clean.csv.gz"), dtype=str, keep_default_na=False,
-                  usecols=["origin", "설치일자", "현 주기 첫 적격 수시검사일(2019-03-28~)"])
-_c = _c[(_c["origin"] == "0") & (_c["설치일자"].str[:7] == _c["현 주기 첫 적격 수시검사일(2019-03-28~)"].str[:7])]
-SAME = _c["설치일자"].str[:4].value_counts().to_dict()
-check("V0.3 연도별 NI + 같은 달 M kit 귀속 = 스냅샷 NI", all(y.get(k, 0) + SAME.get(k, 0) == (v if k != "2026" else v + 34) for k, v in EXP_NI.items()),
-      {k: (y.get(k), SAME.get(k, 0), v) for k, v in EXP_NI.items()})
+# 2026-12-15 V0.5 검수: 월별 NI·RM·M kit를 유형별로 보존(같은 달 M kit와 겹쳐도 NI로 셈) → 월별 연도 NI = 스냅샷 NI
+check("V0.5 연도별 NI(유형별 보존) = 스냅샷 NI", all(y.get(k, 0) == v for k, v in EXP_NI.items()), {k: (y.get(k), v) for k, v in EXP_NI.items()})
 if API:
     R = json.load(open(P("data", "processed", "reconciliation.json"), encoding="utf-8"))["api_install"]
     RM_ = R.get("monthly_after_mkit_dedup") or R["monthly"]
@@ -74,7 +67,7 @@ if API:
         check("API 월 M kit = inspect_mkit.monthly_final", api_mk == X["monthly_final"], (api_mk, X["monthly_final"]))
         check("API 월 NI + M kit 겹침 = 설치 API NI", sum(v["NI"] for v in RM_.values()) + X["dedup_removed"] == R["NI"], (RM_, X["dedup_removed"], R["NI"]))
 snap = {str(r["year"]): r["units"] for r in NV["snapshot_by_year"] if r["origin"] == "NI"}
-check("검증표 NI = 스냅샷 NI (2026은 +M kit 귀속 34)", all(snap[k] == v for k, v in EXP_NI.items() if k != "2026") and snap["2026"] - EXP_NI["2026"] == 34, snap)
+check("검증표 NI = 스냅샷 NI", all(snap[k] == v for k, v in EXP_NI.items()), snap)
 # V0.4 RM 당일 수시 제외 (2026-12-14 Frank 확정): 제외 10,153행, RM mod_hist 관측 10,125 / 확인 필요 148,587 (전 상태 합계, 규칙 전 12,683 / 146,029)
 Qp = P("data", "processed", "quality.json")
 if os.path.exists(Qp):

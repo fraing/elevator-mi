@@ -766,7 +766,7 @@
         { key: "sun", label: "→ 스냅샷에 없음", fmt: (v) => (v === null ? subNA : fmtN(v)) }], vRows);
       document.getElementById("niValNote").innerHTML = `설치일자 = 설치검사(합격·보완후합격 등) 합격일인 NI 비율로 NI 월 귀속을 검증합니다. 설치수시구분은 ${esc(NV.subtype_from || "—")} 이후 파일에만 있어 그 전 연도는 "—"입니다.
         합격일이 설치일자와 같은 코드 기준 판정 일치: 신규설치 → NI ${fmtPct(agNi, 2)}, 교체설치 → RM ${fmtPct(agRm, 2)}.
-        스냅샷 NI는 같은 달 M kit와 겹친 승강기를 포함한 값이라 월별 실적(같은 승강기·같은 달은 M kit 귀속)보다 그만큼 클 수 있습니다.
+        월별 NI·RM·M kit는 유형별로 각자 셉니다. 같은 승강기가 같은 달에 설치와 첫 적격 수시를 모두 가지면 NI(또는 RM)와 M kit에 각각 1대로 잡힙니다.
         "스냅샷에 없음"은 지금 설치 현황에 없는 코드(철거·삭제 또는 코드 변경)로, 스냅샷 기준 과거 NI가 덜 잡히는 정도의 상한입니다. 제외 제품 = 에스컬레이터·무빙워크.`;
     }
   }
@@ -1229,7 +1229,7 @@
       ["inspect_rows", "검사 CSV 행 수"], ["inspect_full_row_duplicates", "검사 전 컬럼 중복 행"], ["inspect_key_conflicts", "검사 키(조회코드·일자·종류·차수) 충돌 행"],
       ["inspect_linked_rows", "조회코드 결합 행"], ["inspect_unlinked_rows", "조회코드 미결합 행"], ["inspect_unlinked_codes", "미결합 조회코드 수 (대수로 환산 안 함)"],
       ["occasional_before_first_install_rows", "최초설치일 이전 수시검사 (이력 제외)"], ["occasional_after_as_of_rows", "기준일 이후 수시검사 (이력 제외)"],
-      ["event_dedup_removed", "같은 승강기·같은 월 중복 제거 (NI→M kit 귀속 등)"],
+      ["event_dedup_removed", "같은 승강기·같은 월·같은 유형 중복 제거"],
       ["scope_excluded_install_rows", "제품 범위 제외 설치 행 (에스컬레이터·무빙워크)"], ["scope_excluded_inspect_rows", "제외 제품에 연결된 검사 행"],
       ["running_units_all_products", "운행중 대수 · 전제품 (과거 대조값)"],
       ["inspect_blank_rows", "검사 CSV 전 열 공란 행 (제외)"], ["scope_excluded_inspect_rows_all_files", "제외 제품에 연결된 검사 행 · 전체 파일"],

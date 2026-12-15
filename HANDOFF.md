@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 오후 3, Claude) · V0.6 경쟁사·STO
+- 정의: GPT 초안 `docs/V0.5_V0.6_DEFINITION_DRAFT.md` V0.6 절 + Frank 12-14 세그먼트 규칙. 세그먼트 판정 결과는 변경 없음
+- 파이프라인: 큐브 차원 `bunits`(건물당 호기수 구간 1/2/3~4/5~9/10+/주소 없음, `bseg` 뒤) 추가, `metadata.building_segment.running_bunits_speed`. bunits를 빼면 직전 빌드와 차이 0
+- 화면: Segment Analysis 연결(KPI·세그먼트 요약표·STO 조건표 호기수×속도·사용자 조건 비교(가정)·세그먼트×제조사·연도 추이·지역 비중), 필터 `건물당 호기수`. Competitor: 합계 행·Top 8+기타+미상 검산, 공통 잠재·잠재 M/S 열, 지표 기준 각주(M kit 제조사 = 설치 제조사), 히트맵 지표 전환
+- 계약 변경안(GPT 합의 전): `docs/CONTRACT_PROPOSAL_V0.6_COMPETITOR_STO.md`, 프롬프트 `docs/GPT_PROMPT_V0.6_REVIEW.md`
+- 검증: tests/test_v06_sto.py, tests/ui_v06.js ALL MATCH(STO 규칙 칸 350,274 = STO 운행). 기존 test_v02_reconcile·test_contract_v03(bunits 열 반영)·test_building_segment·test_service·test_mod_boundaries·ui_consistency·ui_segment·ui_service 통과, 콘솔 오류 0
+- 결과물 `dist/market_dashboard.html` 13.3MB (base 7.1MB·events 4.9MB JSON). 재빌드 명령은 아래 V0.7 명령 그대로
+
 ## 현재 상태 (2026-12-15 오후 2, Claude) · GPT V0.5 검토 반영
 - GPT ZIP(DATA_CONTRACT.md, V0.5_REVIEW.md) 채택. MOD 대조 합계 오기 정정(241,079 · 28,083)
 - 월별 이벤트 유형별 보존: 중복 제거 키 (고유번호, 월, 유형), 유형 간 귀속 없음. NI +1,072(+7월 6), M kit +313 복원, RM 불변. 월별 연도 NI = 스냅샷 NI

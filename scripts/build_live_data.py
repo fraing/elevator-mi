@@ -84,6 +84,18 @@ TOP_MAKERS = 8
 SEG_LABELS = ["APT", "APT外", "STO", "확인 필요"]
 STO_MAX_UNITS = 2
 STO_MAX_SPEED_MMIN = 105
+# V0.6 (2026-12-15): 건물당 호기수 구간 (STO 조건 분석용 큐브 차원). 경계 2대를 따로 둔다.
+BUNIT_LABELS = ["1대", "2대", "3~4대", "5~9대", "10대 이상", "주소 없음"]
+
+
+def bunit_band(n):
+    """건물당 호기수(실수, NaN = 주소 없음) → BUNIT_LABELS 인덱스."""
+    v = pd.to_numeric(pd.Series(n), errors="coerce").to_numpy(dtype=float)
+    out = np.searchsorted([1, 2, 4, 9], np.nan_to_num(v, nan=0), side="left")
+    out = np.where(np.isnan(v), len(BUNIT_LABELS) - 1, out)
+    return out.astype(np.int64)
+
+
 SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑"]
 TOP_MAINT = 10
 # V0.5 Service: 업체명이 아니라 상태를 적은 것으로 보이는 표준명 (진단·표시만, 집계 분류는 매핑표 그대로 · 확인 필요)
@@ -324,6 +336,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     Q["speed_missing_rows"] = int(sp_raw.isna().sum())
     inst["_speed_mmin"] = sp_raw
     inst["_bs"], inst["_bs_why"] = building_segment(inst[c["bt_l"]], inst[c["bt_s"]], inst["_bunits"], sp_raw)
+    inst["_bu"] = bunit_band(inst["_bunits"])
     inst["_floors"], fl = band(inst[c["floors"]], [6, 15, 25, 40], FLOOR_LABELS)
     Q["floors_non_integer_rows"] = int((fl.notna() & (fl % 1 != 0)).sum())
     if c["load"]:
@@ -550,7 +563,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "maker": makers, "maint": maints, "region": region_l, "btype": btype_l, "etype": etype_l,
         "speed": SPEED_LABELS, "floors": FLOOR_LABELS, "load": LOAD_LABELS, "age": AGE_LABELS, "cycle_age": AGE_LABELS,
         "status": status_l, "origin": ORIGIN_LABELS, "mod_hist": MODH_LABELS, "mclass": MCLS_LABELS, "kind": KINDS,
-        "bseg": SEG_LABELS,
+        "bseg": SEG_LABELS, "bunits": BUNIT_LABELS,
     }
     for k, v in dims.items():
         assert len(v) < 256, k
@@ -559,7 +572,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     B = inst[has_id]
     bcols = {"status": "_st", "origin": "_origin", "mod_hist": "_modh", "maker": "_mk", "maint": "_mt", "region": "_rg",
              "btype": "_bt", "etype": "_et", "speed": "_speed", "floors": "_floors", "load": "_load", "age": "_ageb", "cycle_age": "_cageb", "mclass": "_mcls",
-             "bseg": "_bs"}
+             "bseg": "_bs", "bunits": "_bu"}
     bg = B.groupby([bcols[k] for k in bcols], sort=True).size().reset_index(name="n")
     base_cube = to_cube(bg, list(bcols.keys()), list(bcols.values()))
     Q["base_units"] = int(len(B))
@@ -597,7 +610,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     # 같은 (고유번호, 월)의 유형 겹침은 event_same_month_overlaps에 진단으로만 남긴다.
     ev = ev.sort_values("_p").drop_duplicates(["_id", "ym", "kind"], keep="first")
     Q["event_dedup_removed"] = pre - len(ev)
-    attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]]
+    attrs = inst[has_id].set_index("_id")[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]]
     ev = ev.join(attrs, on="_id")
     api_info = None
     if api_end_ts is not None:
@@ -620,7 +633,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     ev["_ym"] = ev["ym"].map({m: i for i, m in enumerate(months)})
     ev["_kind"] = ev["kind"].map({k: i for i, k in enumerate(KINDS)})
     ecols = {"ym": "_ym", "kind": "_kind", "maker": "_mk", "region": "_rg", "btype": "_bt", "etype": "_et",
-             "speed": "_speed", "floors": "_floors", "load": "_load", "bseg": "_bs"}
+             "speed": "_speed", "floors": "_floors", "load": "_load", "bseg": "_bs", "bunits": "_bu"}
     if api_info is not None:
         api_ids = ev.loc[ev["ym"] > str(as_of_ts.date())[:7], "_id"]
         api_info["linked_to_snapshot_rows"] = int(api_ids.isin(set(inst.loc[has_id, "_id"])).sum())
@@ -835,7 +848,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             {"id": "kesi_stats", "name": "공단 공식 통계", "source_date": "2026-09", "status": "참고 · 미연동", "rows": None, "note": "운행중 897,497대 공표 (기준월 상이)"},
         ],
         "explorer": {"connected": False},
-        "building_segment": {k: seg_summary[k] for k in ("order", "rule", "sto_max_units", "sto_max_speed_mmin", "running", "running_check_by_reason")},
+        "building_segment": {k: seg_summary[k] for k in ("order", "rule", "sto_max_units", "sto_max_speed_mmin", "running", "running_check_by_reason",
+                                                                  "bunit_labels", "bunit_rule", "running_bunits_speed")},
         "mclass_meta": MCLS_META, "mkit_from": Q["mkit_from"],
         "service": {k: svc_summary[k] for k in ("as_of", "metric", "rule", "running", "std_companies", "top", "other", "unknown",
                                                 "non_company_hints", "unavailable")},
@@ -938,6 +952,13 @@ def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev
                              "속도 105 초과 · 호기수 ≤2 중 STO(0이어야 함)": int(((sp_ > STO_MAX_SPEED_MMIN) & (nb <= STO_MAX_UNITS) & (R["_bs"] == 2)).sum()),
                              "원천 속도 1.75 m/s 대수": int(np.isclose(sp_, 105).sum())}
     out["running_units_per_building"] = {f"{k}대": int((nb == k).sum()) for k in range(1, 5)} | {"5대 이상": int((nb >= 5).sum())}
+    # V0.6 STO 조건 분석: 운행중 호기수 구간 × 정격속도 구간 (큐브 차원 bunits × speed와 같은 값이어야 함)
+    bu_sp = R.groupby(["_bu", "_speed"]).size()
+    out["running_bunits_speed"] = {BUNIT_LABELS[u]: {SPEED_LABELS[v]: int(bu_sp.get((u, v), 0)) for v in range(len(SPEED_LABELS))}
+                                   for u in range(len(BUNIT_LABELS))}
+    out["bunit_labels"] = BUNIT_LABELS
+    out["bunit_rule"] = ("건물당 호기수 구간 = 세그먼트 판정에 쓴 호기수(같은 건물 주소의 제품 범위 내·폐지 아닌 스냅샷 대수)를 "
+                         "1 / 2 / 3~4 / 5~9 / 10대 이상 / 주소 없음으로 나눈 것. STO 경계(2대)와 속도 경계(105 m/min)가 구간 경계와 일치")
     # 운행중 NI·RM 기준일 분류(mclass) × 세그먼트, 경과연수 구간별
     T = inst[run_nr]
     bands = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~23년", 21, 23), ("24년 이상", 24, 999)]
@@ -1167,6 +1188,7 @@ def api_install_events(paths, as_of_ts, api_end_ts, scope, makers, region_l, bty
     new_cnt = bkey.loc[new.index].value_counts()
     bunits = (bkey.map(snap_cnt).fillna(0) + bkey.map(new_cnt).fillna(0)).where(bkey != "")
     A["_bs"], A["_bs_why"] = building_segment(A[COL["bt_l"]], A[COL["bt_s"]], bunits, sp)
+    A["_bu"] = bunit_band(bunits)
     info["segment_building_key_linked_rows"] = int(bkey.isin(snap_cnt.index).sum())
     info["months"] = month_range(as_of_ts + pd.Timedelta(days=1), api_end_ts)
     for k in ("NI", "RM", "UNCLASSIFIED"):
@@ -1181,7 +1203,7 @@ def api_install_events(paths, as_of_ts, api_end_ts, scope, makers, region_l, bty
             break
     Q["api_install_rows"] = info["rows_in_files"]
     info["rows"] = int(len(A))
-    cols = ["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bs_why", "_inst"]
+    cols = ["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu", "_bs_why", "_inst"]
     return A[cols].reset_index(drop=True), info
 
 
@@ -1246,7 +1268,7 @@ def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
     info["from_install_api_units"] = int(E["_new_install_api"].sum())
     att = attrs[~attrs.index.duplicated()]
     E = E.join(att, on="_id")
-    api_att = apiv[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]]
+    api_att = apiv[["_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]]
     miss = E["_mk"].isna()
     for c in api_att.columns:
         E.loc[miss, c] = E.loc[miss, "_id"].map(api_att[c])
@@ -1258,7 +1280,7 @@ def api_mkit_events(paths, as_of_ts, api_end_ts, scope, V, api_ev, attrs):
     if os.path.exists(st):
         with open(st, encoding="utf-8") as fh:
             info["last_success_at"] = (json.load(fh).get("inspect") or {}).get("last_success_at")
-    return E[["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs"]], info
+    return E[["_id", "ym", "kind", "_p", "_mk", "_rg", "_bt", "_et", "_speed", "_floors", "_load", "_bs", "_bu"]], info
 
 
 def to_cube(g, names, cols):

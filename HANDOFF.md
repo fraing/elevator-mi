@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-15 저녁, Claude) · V0.7 자동수집 준비 (예약 실행 없음)
+- Frank 12-15 결정: 주간 재계산 = PC 증분 계산, 새 기준일 설치현황 파일이 나와도 이전 파일 보관, 자동 실행 시작 시점은 Frank가 지정
+- `scripts/api_layer.py`(표준 라이브러리만): API 월 이벤트·metadata 문구 계산. `build_live_data.py`도 이 모듈을 호출(기존 pandas API 함수 삭제). 결과는 이전 빌드와 바이트 단위 같음(+ `metadata.api_through`)
+- `build_live_data.py --export-ref data/ref`: PC용 기준 색인. `python scripts/api_layer.py apply --ref data/ref --api-install … --api-inspect … --api-end 2026-07-31 --out data/public` = 전체 빌드와 같은 결과(12초)
+- `scripts/weekly_update.py`(수집→검증→재계산→HTML→Drive, 실패 시 유지, 21일 초과 소급은 --allow-backfill), `scripts/serve.py` + `start_dashboard.bat`(127.0.0.1 전용, 실행 토큰, [업데이트] 버튼), `scripts/raw_registry.py`(원천 파일 보관 목록)
+- 재빌드: 아래 V0.7 명령 + `--export-ref data/ref`
+- 검증: test_api_layer(전체 빌드 = 증분 계산), test_weekly_update, test_serve, 기존 테스트·UI 테스트 전부 통과
+
 ## 현재 상태 (2026-12-15 오후 4, Claude) · GPT V0.6 검수 반영
 - GPT `docs/V0.6_REVIEW.md` + `docs/DATA_CONTRACT.md` 수정본 채택(bunits 6구간·요약표 강조·과거 이벤트 기준일 호기수 채택, 가정 비교·잠재 표기 수정)
 - 화면: Competitor `잠재 M/S` → `공통 잠재 구성비`(화면·CSV), 지표 기준·M kit 제조사 각주, 사용자 조건 비교 설명, 호기수 각주(조건표·연도 추이)를 GPT 문안으로 교체. metadata.notice M kit 문구 V0.5 정의로 수정

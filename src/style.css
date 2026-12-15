@@ -159,3 +159,13 @@ ul.plain li { margin: 3px 0; }
 /* V0.6 Segment: 사용자 조건 비교 */
 .sim-form { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 10px; font-size: 12.5px; color: var(--muted); }
 .sim-form select { margin-left: 4px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; font-family: var(--font); }
+
+/* V0.7 로컬 업데이트 버튼 (관리자 PC 로컬 서버에서만 보임) */
+.updater { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-left: 12px; font-size: 12px; width: 230px; flex: none; }
+.updater .btn[disabled] { opacity: .6; cursor: default; }
+.upd-state.ok { color: var(--accent); }
+.upd-state.due { color: #B5562B; }
+.upd-state, .upd-msg { text-align: right; }
+.upd-msg { color: #5B6770; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+.upd-msg.err { color: #B42318; white-space: normal; }
+.upd-msg.ok { color: var(--accent); }

@@ -115,10 +115,23 @@ def main():
     check("error" in last_run(), "E. 실행 기록에 오류")
     T.STATE["hard_fail"].clear()
 
+    # H. Drive가 막혀도(응답 없음·거절) 수집·반영은 끝까지, 경고만
+    os.makedirs(env["ELEVATOR_DRIVE_HOME"], exist_ok=True)
+    with open(os.path.join(env["ELEVATOR_DRIVE_HOME"], "drive_token.json"), "w") as f:
+        json.dump({"refresh_token": "x", "access_token": "x", "expires_at": 0}, f)
+    with open(os.path.join(env["ELEVATOR_DRIVE_HOME"], "client_secret.json"), "w") as f:
+        json.dump({"installed": {"client_id": "x", "client_secret": "y"}}, f)
+    env["ELEVATOR_GOOGLE_TOKEN_URL"] = "http://127.0.0.1:9/token"
+    env["ELEVATOR_GOOGLE_API_BASE"] = "http://127.0.0.1:9"
+    rc, out = run("--end", "2026-08-23")
+    check(rc == 0 and "경고: Drive 업로드 실패" in out and meta().get("api_through") == "2026-08-23",
+          "H. Drive 차단 시 경고만, 반영 완료 (api_through 2026-08-23)")
+    check(last_run().get("drive_error"), "H. 실행 기록에 Drive 오류 남김")
+
     # G
     rc, out = run("--check")
     st = json.loads(out[out.index("{"):])
-    check(st["api_through"] == "2026-08-16" and st["ref_ready"], "G. --check 상태 보고")
+    check(st["api_through"] == "2026-08-23" and st["ref_ready"], "G. --check 상태 보고")
 
     # F
     raw, enc = T.KEY.encode(), urllib.parse.quote(T.KEY, safe="").encode()

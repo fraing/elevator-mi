@@ -169,6 +169,8 @@ ul.plain li { margin: 3px 0; }
 .upd-msg { color: #5B6770; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
 .upd-msg.err { color: #B42318; white-space: normal; }
 .upd-msg.ok { color: var(--accent); }
+.upd-drive { color: #5B6770; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.upd-drive input { margin: 0; }
 
 /* V0.8 Market Signals (규칙 기반 자동 인사이트) */
 .sig-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

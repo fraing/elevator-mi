@@ -34,11 +34,11 @@ def check(cond, msg):
         fails.append(msg)
 
 
-def req(port, method, path, headers=None, host=None):
+def req(port, method, path, headers=None, host=None, body=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     h = {"Host": host or f"127.0.0.1:{port}"}
     h.update(headers or {})
-    c.request(method, path, headers=h)
+    c.request(method, path, body=body, headers=h)
     r = c.getresponse()
     return r.status, r.read()
 
@@ -81,7 +81,8 @@ def main():
         check(s["has_key"] and s["api_through"] == "2026-08-02", f"1. status 키 있음·반영 {s['api_through']}")
         check(req(port, "POST", "/api/update")[0] == 403, "2. 토큰 없는 업데이트 거절")
         check(req(port, "POST", "/api/update", {"X-EMI-Token": "wrong"})[0] == 403, "2. 틀린 토큰 거절")
-        st, _ = req(port, "POST", "/api/update", {"X-EMI-Token": token})
+        st, _ = req(port, "POST", "/api/update", {"X-EMI-Token": token, "Content-Type": "application/json",
+                                                     "Content-Length": "15"}, body=b'{"drive":false}')
         check(st == 202, "2. 토큰 있으면 시작(202)")
         lines, res, since = [], None, 0
         for _ in range(600):
@@ -93,6 +94,7 @@ def main():
                 break
             time.sleep(0.3)
         check(res is not None and lines, f"2. 진행 줄 {len(lines)}개 수신 후 결과")
+        check(any("Drive 업로드 끔" in x for x in lines), "2. 화면에서 Drive 업로드를 끄면 건너뜀")
         check(res and res["ok"], f"2. 결과: {'완료' if res and res['ok'] else (res or {}).get('error')}")
         s2 = json.loads(req(port, "GET", "/api/status")[1])
         check(s2["up_to_date"] and s2["api_through"] == "2026-08-09", f"2. 완료 후 status 최신 ({s2['api_through']})")

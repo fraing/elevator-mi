@@ -32,7 +32,7 @@ const ok = (cond, msg) => { if (!cond) { fails++; console.log('  FAIL', msg); } 
   const codes = Object.fromEntries(geo.std.regions.map((r) => [r.key, [r.code, r.boundary_keys.join('+')]]));
   ok(codes['세종'][0] === '36' && codes['제주'][0] === '50' && codes['강원'][0] === '51' && codes['전북'][0] === '52', '코드: 세종 36 · 제주 50 · 강원 51 · 전북 52');
   ok(codes['세종'][1] === 'KR-50' && codes['제주'][1] === 'KR-49' && codes['강원'][1] === 'KR-42' && codes['전북'][1] === 'KR-45' && codes['전남광주'][1] === 'KR-29+KR-46', '경계 ISO 교차: 세종 KR-50 · 제주 KR-49 · 강원 KR-42 · 전북 KR-45 · 전남광주 KR-29+KR-46');
-  ok(codes['전남광주'][0] === null, '전남광주 공표 코드는 확인 필요(null)로 표시');
+  ok(codes['전남광주'][0] === '12', '전남광주통합특별시 코드 12 (행정표준코드관리시스템 법정동코드 1200000000)');
 
   console.log('[2] 시도 합 + 시도 확인 필요 = 전국');
   const filters = [

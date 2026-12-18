@@ -36,7 +36,9 @@ check(by["세종"]["code"] == "36" and by["세종"]["boundary_keys"] == ["KR-50"
 check(by["제주"]["code"] == "50" and by["제주"]["boundary_keys"] == ["KR-49"], "제주 50 ↔ KR-49")
 check(by["강원"]["code"] == "51" and by["강원"]["boundary_keys"] == ["KR-42"], "강원 51 ↔ KR-42")
 check(by["전북"]["code"] == "52" and by["전북"]["boundary_keys"] == ["KR-45"], "전북 52 ↔ KR-45")
-check(by["전남광주"]["code"] is None and by["전남광주"]["boundary_keys"] == ["KR-29", "KR-46"], "전남광주 코드 확인 필요 · KR-29 + KR-46")
+check(by["전남광주"]["code"] == "12" and by["전남광주"]["boundary_keys"] == ["KR-29", "KR-46"], "전남광주 12 ↔ KR-29 + KR-46")
+codes = [r["code"] for r in rs["regions"]]
+check(all(codes) and codes == sorted(codes, key=int), f"표 순서 = 시도 코드 순(순위표 동률 기준) {codes}")
 jg = [f for f in geo["features"] if f["properties"]["name"] == "전남광주"][0]
 check(len(jg["geometry"]["coordinates"]) >= 2, f"전남광주 도형 = 광주 + 전남 폴리곤 {len(jg['geometry']['coordinates'])}개")
 

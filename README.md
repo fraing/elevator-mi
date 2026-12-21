@@ -5,6 +5,10 @@
 ## 보기
 `dist/market_dashboard.html`을 더블클릭한다. 설치나 인터넷이 필요 없다.
 
+## 사내 배포용 ZIP
+관리자 PC 화면(`start_dashboard.bat`)의 **[배포용 ZIP 만들기]** 또는 `py scripts\make_deploy_zip.py` → `deploy\승강기대시보드_YYYYMMDD.zip`.
+업데이트·ZIP 버튼을 뺀 HTML 하나가 들어 있다. 사내 배포 프로그램에 직접 올린다.
+
 ## 다시 만들기
 ```
 pip install -r requirements.txt

@@ -12,6 +12,8 @@
     실패하면 공개 자료는 그대로 두고 화면에 이유를 보여 준다.
   · 인증키는 이 프로그램의 메모리에만 있고 파일·화면·로그에 남지 않는다. 창을 닫으면 사라진다.
   · 예약 실행은 하지 않는다. 버튼을 누를 때만 수집한다.
+  · [배포용 ZIP 만들기] = make_deploy_zip.make(): 업데이트·ZIP 버튼을 뺀 HTML을 deploy\승강기대시보드_YYYYMMDD.zip으로 저장
+    (Windows는 탐색기로 위치를 연다). 업로드는 하지 않는다 — 사내 배포 프로그램에 직접 올린다.
 """
 import argparse
 import getpass
@@ -26,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import weekly_update as W  # noqa: E402
+import make_deploy_zip as Z  # noqa: E402
 
 DIST = os.path.join(W.ROOT, "dist", "market_dashboard.html")
 
@@ -96,7 +99,8 @@ def make_handler(state):
                 return self._send(200, html, "text/html; charset=utf-8")
             if path == "/api/status":
                 s = W.status()
-                s.update(running=state["job"].running, has_key=state["has_key"], drive_ready=W.drive_ready())
+                s.update(running=state["job"].running, has_key=state["has_key"], drive_ready=W.drive_ready(),
+                         last_zip=Z.last_zip())
                 return self._send(200, s)
             if path == "/api/progress":
                 q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&") if "=" in x) if "?" in self.path else {}
@@ -110,7 +114,18 @@ def make_handler(state):
                 return self._send(403, {"error": "host"})
             if self.headers.get("X-EMI-Token") != state["token"]:
                 return self._send(403, {"error": "token"})
-            if self.path.split("?", 1)[0] != "/api/update":
+            path = self.path.split("?", 1)[0]
+            if path == "/api/deploy_zip":
+                if state["job"].running:
+                    return self._send(409, {"error": "업데이트 중에는 ZIP을 만들 수 없습니다. 끝난 뒤 다시 누르세요."})
+                try:
+                    rec = Z.make(env=state["env"])
+                except Z.DeployError as e:
+                    return self._send(400, {"error": str(e)})
+                if state.get("open_folder", True):
+                    Z.open_folder(rec["path"])
+                return self._send(200, {"name": rec["name"], "path": rec["path"], "bytes": rec["bytes"]})
+            if path != "/api/update":
                 return self._send(404, {"error": "not found"})
             if not state["has_key"]:
                 return self._send(400, {"error": "인증키 없이 연 서버입니다. 창을 닫고 키를 넣어 다시 여세요."})

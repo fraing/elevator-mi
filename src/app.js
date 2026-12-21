@@ -416,6 +416,7 @@
     setTimeout(() => { b.innerHTML = prev; renderFreshness(); }, 2500);
   }
 
+  /*__ADMIN_ONLY_BEGIN__*/
   // V0.7 관리자 PC 로컬 서버(scripts/serve.py)로 열었을 때만 [업데이트] 버튼. 더블클릭(file://)·배포 페이지에서는 숨김
   function initUpdater() {
     const box = document.getElementById("updater");
@@ -432,8 +433,11 @@
         ${label ? `<span class="upd-state ${s.up_to_date ? "ok" : "due"}">${esc(label)}</span>` : ""}
         ${s && !busy && s.last_run && s.last_run.ok && s.last_run.drive_error ? '<span class="upd-msg err">지난 실행 Drive 업로드 실패 · PC에는 반영됨</span>' : ""}
         ${s && !s.has_key ? '<span class="upd-msg err">인증키 없이 열림 · 창을 닫고 키를 넣어 다시 여세요</span>' : ""}
+        ${s && !busy ? `<button class="btn" id="zipBtn" title="업데이트·ZIP 버튼을 뺀 사내 배포용 ZIP을 deploy 폴더에 만듭니다">배포용 ZIP 만들기</button>` : ""}
+        ${s && !busy && s.last_zip ? `<span class="upd-msg" title="${esc(s.last_zip.path)}">최근 ZIP: ${esc(s.last_zip.name)}</span>` : ""}
         ${msg ? `<span class="upd-msg ${cls || ""}">${esc(msg)}</span>` : ""}`;
       const b = document.getElementById("updBtn"); if (b) b.onclick = start;
+      const z = document.getElementById("zipBtn"); if (z) z.onclick = makeZip;
       const d = document.getElementById("updDrive"); if (d) d.onchange = () => { try { localStorage.setItem("emiDrive", d.checked ? "1" : "0"); } catch (e) { /* 저장 불가 무시 */ } };
     };
     const status = () => fetch("/api/status", { cache: "no-store" }).then((r) => r.json());
@@ -445,6 +449,14 @@
       if (p.result && p.result.ok) { view(null, "완료 · 새 자료로 다시 엽니다", "ok"); setTimeout(() => location.reload(), 800); }
       else status().then((s) => view(s, `중단: ${(p.result && p.result.error) || "알 수 없는 오류"} · 공개 자료는 그대로입니다`, "err"));
     }).catch(() => {});
+    // 사내 배포용 ZIP: 서버가 dist HTML에서 관리자 전용 코드(업데이트·ZIP 버튼)를 잘라 deploy\ 폴더에 저장. 업로드는 사람이 직접
+    function makeZip() {
+      const z = document.getElementById("zipBtn"); if (z) { z.disabled = true; z.textContent = "ZIP 만드는 중…"; }
+      fetch("/api/deploy_zip", { method: "POST", headers: { "X-EMI-Token": L.token, "Content-Type": "application/json" }, body: "{}" })
+        .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+        .then(({ ok, j }) => status().then((s) => view(s, ok ? `ZIP 저장: ${j.name}` : `ZIP 실패: ${j.error || "알 수 없는 오류"}`, ok ? "ok" : "err")))
+        .catch(() => view(null, "로컬 서버에 연결할 수 없습니다", "err"));
+    }
     function start() {
       const d = document.getElementById("updDrive");
       const drive = !!(d && d.checked);
@@ -458,6 +470,7 @@
     }
     status().then((s) => { view(s); if (s.running) { timer = setInterval(poll, 1500); } }).catch(() => { box.hidden = true; });
   }
+  /*__ADMIN_ONLY_END__*/
 
   function kpi(label, value, unit, sub, demo = true) {
     return `<div class="kpi"><div class="label">${label}${demo ? demoTag : ""}</div>

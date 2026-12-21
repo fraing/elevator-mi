@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 현재 상태 (2026-12-21, Claude) · 사내 배포용 ZIP 만들기
+- Frank 12-21: 회사는 사내 배포 프로그램(회사 메일 인증, ZIP 직접 업로드)을 쓴다. 업로드는 자동화하지 않는다. 배포본에는 [업데이트]·[배포용 ZIP 만들기] 버튼이 둘 다 없어야 한다. 오픈API 키는 Frank 기존 키 그대로
+- `scripts/make_deploy_zip.py`: `dist/market_dashboard.html`에서 `app.js`의 `/*__ADMIN_ONLY_BEGIN__*/~/*__ADMIN_ONLY_END__*/`(두 버튼·로컬 서버 호출) 구간을 빈 `initUpdater()`로, `<div id="updater">`를 제거 → 흔적·인증키 값 검사 → `deploy/승강기대시보드_YYYYMMDD.zip`(안 파일 `market_dashboard.html`, 같은 날 재생성은 `_2`). `deploy/`는 저장소 제외
+- `serve.py`: [배포용 ZIP 만들기] 버튼 = `POST /api/deploy_zip`(토큰 필요, 업데이트 중 거절, Windows는 탐색기로 위치 열기), status에 `last_zip`
+- 관리자 전용 코드를 `app.js`에 추가할 때는 반드시 ADMIN_ONLY 구간 안에 둔다(밖에 두면 배포본에 남거나 검사에서 ZIP이 거절됨)
+- 검증: `python tests/test_deploy_zip.py` ALL PASS
+
 ## 현재 상태 (2026-12-15 오후 5, Claude) · GPT V0.8 검토 반영
 - GPT `docs/V0.8_REVIEW.md` + `docs/DATA_CONTRACT.md` 수정본('V0.8 자동 인사이트 · Market Signals' 절) 채택. 임계값 수치는 그대로
 - 엔진(`src/insights.js`): 잠정 = 당기 또는 비교에 API 월, 확정 증가·감소 KPI와 잠정 건수 분리 · 선택 제조사 고정은 별도 카드(표시 집합·순서·건수·상한 불변, 상한 밖이면 "기준 충족 · 상한 밖") · 후보/표시/상한 제외 건수 · 정렬 구분 → 절대 대수(점유율은 절대 %p) → id · 품질 비중형/상승형 구분 · 덮어쓰기 값 검증

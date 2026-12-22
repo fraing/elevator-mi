@@ -231,7 +231,7 @@
   // 오버뷰 NI·RM·M kit 다중 선택 필터 (2026-12-22 Frank): 기본 3개 모두, 최소 1개는 남김
   const OV_KINDS = () => [["NI", "NI", [KIND.NI], "#007D75"], ["RM", "RM", [KIND.RM], "#4978AD"], ["MK", MOD_NAME, MOD_KINDS, "#E8590C"]];
   const kindSel = (key) => (local[key] || "NI,RM,MK").split(",").filter(Boolean);
-  const kindBtn = (key) => { const on = kindSel(key); return `<div class="seg" role="group" aria-label="표시할 세그먼트">${OV_KINDS().map(([k, l, , c]) => `<button data-kindtog="${key}|${k}" class="${on.includes(k) ? "on" : ""}" aria-pressed="${on.includes(k)}"><span class="swatch" style="background:${c}"></span>${l}</button>`).join("")}</div>`; };
+  const kindBtn = (key) => { const on = kindSel(key); return `<div class="kindseg" role="group" aria-label="표시할 세그먼트">${OV_KINDS().map(([k, l, , c]) => { const o = on.includes(k); return `<button data-kindtog="${key}|${k}" class="${o ? "on" : ""}" aria-pressed="${o}" style="--kc:${c}" title="${o ? "누르면 숨김" : "누르면 표시"}"><span class="kbox">${o ? "✓" : ""}</span>${l}</button>`; }).join("")}</div>`; };
   // 잠재시장 기준 (2026-12-22 Frank): 만 15 / 18 / 21 / 25년 경계와 근거
   const potCriteria = (compact) => `<div class="pot-criteria${compact ? " compact" : ""}">
     <div class="pc-item pc-common"><div class="pc-age">${POT_LABELS.map((l, i) => `<span class="pc-chip" style="background:${POT_COLORS[i]}">${l.replace("년차", "년")}</span>`).join("")}</div>
@@ -531,7 +531,6 @@
           : kpi("잠재 RM·MOD (15~24년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
       </div>
       ${signalsCard(computeSignals(), 6)}
-      ${POT_V2 ? `<div class="card span-12 pot-criteria-card"><h2>RM·MOD 잠재시장 기준 <span class="desc" style="display:inline">기준일 운행중 NI·RM · 만 경과연수 · ${esc(MKIT_FROM)} 이후 적격 수시 미관측</span></h2>${potCriteria(true)}</div>` : ""}
       <div class="card span-8"><div class="card-head"><div><h2>월별 NI·RM·${MOD_NAME} 추이 ${demoTag}</h2>
         <div class="desc">최근 24개월 · 기준월 ${p.endIdx !== null ? MONTHS[p.endIdx] : "—"}까지 · ${META.event_coverage && META.event_coverage.MOD_M ? `M kit 월별 실적은 ${META.event_coverage.MOD_M[0]}부터 · ` : ""}${K_MODE ? `M kit${MK_NOTE} · T kit 추정은 기준일 물량이라 추이에 없음` : T_UNVERIFIED ? `M kit${MK_NOTE}만 표시, T kit 확인 필요` : "MOD = M kit + T kit"}</div></div><div class="tools">${kindBtn("ovTrendK")}</div></div>
         <div class="chart" id="ovTrend"></div></div>

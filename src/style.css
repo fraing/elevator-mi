@@ -245,3 +245,14 @@ body.modal-open { overflow: hidden; }
 .pot-criteria-card h2 .desc { font-weight: 400; margin-left: 6px; }
 @media (max-width: 760px) { .pot-criteria { grid-template-columns: 1fr; } .pot-criteria .pc-item { flex-direction: column; } }
 .seg button .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; vertical-align: 1px; }
+/* 오버뷰 NI·RM·M kit 다중 선택 (2026-12-22): 켜짐 = 계열 색 채움 + 체크, 꺼짐 = 흰 바탕 + 빈 상자 */
+.kindseg { display: inline-flex; gap: 6px; }
+.kindseg button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font-family: var(--font); font-size: 12px; font-weight: 600;
+  padding: 4px 10px 4px 7px; border-radius: 999px; border: 1.5px solid var(--kc); background: #fff; color: var(--muted); transition: background .12s, color .12s; }
+.kindseg button .kbox { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--kc); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; background: #fff; color: var(--kc); }
+.kindseg button.on { background: var(--kc); color: #fff; }
+.kindseg button.on .kbox { background: #fff; border-color: #fff; color: var(--kc); }
+.kindseg button:not(.on) { opacity: .75; }
+.kindseg button:hover { opacity: 1; box-shadow: 0 0 0 2px rgba(0,0,0,.06); }
+.kindseg button:focus-visible { outline: 2px solid #18232D; outline-offset: 2px; }

@@ -65,10 +65,10 @@ let pw; try { pw = require('playwright-core'); } catch (e) { pw = require('playw
   const st = await pg.evaluate(() => window.__EMI.state.btype); const B = await pg.evaluate(() => window.EMI_DATA.metadata.dims.btype);
   ok('막대 클릭 → 그 용도로 좁힘', B[st] === before, { st, before });
   await pg.evaluate(() => window.__EMI.setState({ btype: null }));
-  // 잠재 기준 카드
-  const crit = await pg.evaluate(() => { const c = document.querySelector('.pot-criteria-card'); return c ? c.textContent : ''; });
-  ok('오버뷰 잠재 기준 카드: 15~17·18~20·21~24·25년 이상', ['15~17년', '18~20년', '21~24년', '25년 이상'].every((x) => crit.includes(x)), crit);
-  ok('오버뷰 잠재 기준 카드: 근거 문구', crit.includes('정밀안전검사') && crit.includes('6개월') && crit.includes('T kit'), crit);
+  // 잠재 기준 카드: 오버뷰에는 없음 (2026-12-22 Frank), RM·MOD 화면에만
+  ok('오버뷰에는 잠재 기준 카드 없음', await pg.evaluate(() => !document.querySelector('.pot-criteria-card')));
+  const look = await pg.evaluate(() => { const bs = [...document.querySelectorAll('[data-kindtog^="ovBtK|"]')]; return bs.map((x) => ({ on: x.classList.contains('on'), bg: getComputedStyle(x).backgroundColor, chk: x.querySelector('.kbox').textContent })); });
+  ok('켜짐 = 색 채움 + 체크, 꺼짐 = 흰 바탕 + 빈 상자', look.every((x) => (x.on ? x.bg !== 'rgb(255, 255, 255)' && x.chk === '✓' : x.bg === 'rgb(255, 255, 255)' && x.chk === '')) && look.some((x) => !x.on), look);
   const kpi = await pg.evaluate(() => [...document.querySelectorAll('.kpi')].map((k) => k.textContent).find((t) => t.includes('MOD 잠재')) || '');
   ok('오버뷰 KPI: MOD 잠재 공통 (15~24년)', kpi.includes('15~24년') && kpi.includes('25년 이상'), kpi);
   await pg.goto(url + '#mod'); await pg.waitForSelector('.pot-criteria-card');

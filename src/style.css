@@ -231,3 +231,17 @@ body.modal-open { overflow: hidden; }
 .rg-years td, .rg-years th { font-size: 12px; }
 .rg-links { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 860px) { .chart.rg-map { height: 460px; } .rg-dialog { padding: 14px; } }
+
+/* 잠재시장 기준 (2026-12-22) */
+.pot-criteria { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.pot-criteria .pc-item { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #E3E7EB; border-radius: 8px; padding: 10px 12px; background: #FAFBFC; }
+.pot-criteria .pc-common { border-left: 4px solid #E8590C; }
+.pot-criteria .pc-rm { border-left: 4px solid #8A949E; }
+.pot-criteria .pc-age { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 0 auto; }
+.pot-criteria .pc-chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; }
+.pot-criteria .pc-txt { font-size: 13px; line-height: 1.5; color: #18232D; }
+.pot-criteria.compact .pc-item { padding: 8px 10px; }
+.pot-criteria.compact .pc-txt { font-size: 12.5px; }
+.pot-criteria-card h2 .desc { font-weight: 400; margin-left: 6px; }
+@media (max-width: 760px) { .pot-criteria { grid-template-columns: 1fr; } .pot-criteria .pc-item { flex-direction: column; } }
+.seg button .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; vertical-align: 1px; }

@@ -11,8 +11,8 @@
 - 기준일 분류 mclass (2026-12-14 NI·RM 공통, HISTORY_COVERAGE_REVIEW.md):
   운행중 NI·RM, cycle_age = 설치일자 기준 만 경과연수, 관측창 = max(설치일자, 2018-01-01) ~ 기준일 '검사종류 = 수시'.
   RM은 설치일 당일 수시(교체 검사)를 제외하고 그 뒤의 수시만 RM 후 MOD로 본다 (2026-12-14 Frank 확정).
-  15~23년 + 수시 관측 → M kit / 미관측 + 만 15년 도달일 이후 공개 범위 확보 → 잠재 추정 / 그 외 → 확인 필요.
-  24년 이상 + 미관측 → T kit 추정(잠재 제외), 24년 이상 + 관측 → 별도 진단.
+  15~24년 + 수시 관측 → M kit / 미관측 + 만 15년 도달일 이후 공개 범위 확보 → 잠재 추정 / 그 외 → 확인 필요.
+  25년 이상 + 미관측 → T kit 추정(잠재 제외), 25년 이상 + 관측 → 별도 진단. (2026-12-22 Frank: 경계 만 15/18/21/25년)
   공개 파일 미관측은 설치주기 전체 부재 입증이 아니다 (mod_hist 0 을 부여하지 않음).
 - T kit은 기준일 추정 물량만 (정밀검사 누적 회차 조건 폐기). MOD_T 월별 이벤트는 생성하지 않는다.
 - 월별 중복 제거: (승강기고유번호, 이벤트월, 유형). 유형 간 귀속 없음(V0.5 검수, 12-15). 설치 API 안의 NI·RM·분류 불가는 (고유번호, 월) 1건.
@@ -61,15 +61,15 @@ SETUP_PASS = ("합격", "보완후합격")   # 설치검사 검증용 합격 허
 KINDS = ["NI", "RM", "MOD_M", "MOD_T", "UNCLASSIFIED"]
 PRECEDENCE = {"RM": 0, "MOD_M": 1, "MOD_T": 2, "NI": 3, "UNCLASSIFIED": 4}
 
-AGE_LABELS = ["5년 미만", "5~9년", "10~14년", "15~17년", "18~20년", "21~23년", "24년 이상", "미상"]
+AGE_LABELS = ["5년 미만", "5~9년", "10~14년", "15~17년", "18~20년", "21~24년", "25년 이상", "미상"]
 SPEED_LABELS = ["60 이하", "60 초과~105 이하", "105 초과~150 이하", "150 초과~240 이하", "240 초과", "미상"]
 FLOOR_LABELS = ["6층 이하", "6층 초과~15층 이하", "15층 초과~25층 이하", "25층 초과~40층 이하", "40층 초과", "미상"]
 LOAD_LABELS = ["750kg 이하", "750kg 초과~1,000kg 이하", "1,000kg 초과~1,600kg 이하", "1,600kg 초과", "미상"]
 ORIGIN_LABELS = ["최초설치일=설치일", "최초설치일≠설치일", "판정 불가"]
 MODH_LABELS = ["MOD 이력 없음", "수시검사 이력 관측", "T kit 이력", "확인 필요", "해당 없음"]
 # 기준일 시장 분류 (2026-12-14): 운행중 NI·RM만, 그 외는 0
-MCLS_LABELS = ["해당 없음", "M kit", "잠재 추정", "확인 필요", "T kit 추정 · 공개 이력 미관측", "24년 이상 M kit"]
-# mclass → (적용 추정, RM 잠재, MOD 잠재). 만 24년 이상은 적용 추정(M kit/T kit)과 RM 잠재가 동시에 성립 (2026-12-15)
+MCLS_LABELS = ["해당 없음", "M kit", "잠재 추정", "확인 필요", "T kit 추정 · 공개 이력 미관측", "25년 이상 M kit"]
+# mclass → (적용 추정, RM 잠재, MOD 잠재). 만 25년 이상은 적용 추정(M kit/T kit)과 RM 잠재가 동시에 성립 (2026-12-15)
 MCLS_META = [{"apply": None, "rm_potential": False, "mod_potential": False},
              {"apply": "M kit", "rm_potential": False, "mod_potential": False},
              {"apply": "공개 이력 미관측", "rm_potential": True, "mod_potential": True},
@@ -243,7 +243,7 @@ def band(values, edges, labels):
 def age_band(age):
     a = age.to_numpy(float)
     out = np.full(len(a), 7)
-    for lo, hi, k in [(0, 4, 0), (5, 9, 1), (10, 14, 2), (15, 17, 3), (18, 20, 4), (21, 23, 5), (24, 999, 6)]:
+    for lo, hi, k in [(0, 4, 0), (5, 9, 1), (10, 14, 2), (15, 17, 3), (18, 20, 4), (21, 24, 5), (25, 999, 6)]:
         out[(a >= lo) & (a <= hi)] = k
     return out
 
@@ -504,8 +504,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     # 필요한 관측 범위 = max(MKIT_FROM, 현 주기 설치일) ~ 기준일이 검사 파일로 빈틈없이 덮이는지 (cov_ok_from = 마지막 공백 다음 날)
     covered = (np.maximum(inst["_inst"], mk_from) >= cov_ok_from) & bool(arch_end >= as_of_ts)
     cage = inst["_cage"]
-    mid = run_nr & (cage >= 15) & (cage <= 23)
-    old = run_nr & (cage >= 24)
+    mid = run_nr & (cage >= 15) & (cage <= 24)
+    old = run_nr & (cage >= 25)
     mc = np.zeros(len(inst), dtype=int)
     mc[(mid & obs).to_numpy()] = 1
     mc[(mid & ~obs & covered).to_numpy()] = 2
@@ -515,7 +515,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     inst["_mcls"] = mc
     inst["_anniv15"] = anniv15
     pre_only = run_nr & (cage >= 15) & ~obs & inst["_id"].isin(old_ids)
-    Q["mkit_pre_cutoff_only_units"] = {"15~23년": int((pre_only & (cage <= 23)).sum()), "24년 이상": int((pre_only & (cage >= 24)).sum()),
+    Q["mkit_pre_cutoff_only_units"] = {"15~24년": int((pre_only & (cage <= 24)).sum()), "25년 이상": int((pre_only & (cage >= 25)).sum()),
                                        "all": int(pre_only.sum())}
 
     # 관측창 수시 중 만 15년 이전 비율, 2017년 도달군 (검토서 C 대조용)
@@ -524,7 +524,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     only_pre = wm.groupby("_id")["_pre15"].all()
     a17 = mid & (anniv15.dt.year == 2017)
     history_checks = {
-        "window_occasional_rows_15_23": {"NI": int((wm["_origin"] == 0).sum()), "RM": int((wm["_origin"] == 1).sum()), "all": int(len(wm))},
+        "window_occasional_rows_15_24": {"NI": int((wm["_origin"] == 0).sum()), "RM": int((wm["_origin"] == 1).sum()), "all": int(len(wm))},
         "window_occasional_rows_before_15": {"NI": int((wm["_pre15"] & (wm["_origin"] == 0)).sum()), "RM": int((wm["_pre15"] & (wm["_origin"] == 1)).sum()), "all": int(wm["_pre15"].sum())},
         "units_only_before_15": int(only_pre.sum()),
         "anniv_2017_units": {"NI": int((a17 & ni).sum()), "RM": int((a17 & rm).sum())},
@@ -663,7 +663,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     P = L_ev[(L_ev["_type"] == PREC) & (L_ev["_origin"] == 0)].copy()
     P["_age_at"] = completed_years(P["_first"], P["_date"])
     P["_focc"] = P["_id"].map(first_occ)
-    P = P[(P["_age_at"] >= 24) & (P["_focc"].isna() | (P["_focc"] > P["_date"]))]
+    P = P[(P["_age_at"] >= 25) & (P["_focc"].isna() | (P["_focc"] > P["_date"]))]
     diag_units = P.groupby("_ym")["_id"].nunique()
     diag_rows = P.groupby("_ym").size()
     U = insp[~linked & (insp["_date"] >= ev_start)]
@@ -673,7 +673,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
                     "rows": int(diag_rows.get(ym, 0) + un_rows.get(ym, 0))} for ym in ev_months]
 
     # ---- 기준일 분류 대조표 (운행중 NI·RM, cycle_age) ----
-    BANDS4 = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~23년", 21, 23), ("24년 이상", 24, 999)]
+    BANDS4 = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~24년", 21, 24), ("25년 이상", 25, 999)]
     T = inst[run_nr]
     class_table = []
     for lab, lo, hi in BANDS4:
@@ -683,9 +683,9 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
             vc = x["_mcls"].value_counts()
             class_table.append({"age": lab, "origin": ogl, "target": int(len(x)), "m_kit": int(vc.get(1, 0)),
                                 "potential": int(vc.get(2, 0)), "check": int(vc.get(3, 0)),
-                                "t_kit": int(vc.get(4, 0)), "observed_24": int(vc.get(5, 0)), "absence_proven": 0})
-    # M kit 최초 관측월 검증 계열: 운행중 15~23년 코호트, 과거 파일로 앞당겨진(moved) / 새로 관측된(new)
-    C = T[(T["_cage"] >= 15) & (T["_cage"] <= 23) & T["_hocc"].notna()]
+                                "t_kit": int(vc.get(4, 0)), "observed_25": int(vc.get(5, 0)), "absence_proven": 0})
+    # M kit 최초 관측월 검증 계열: 운행중 15~24년 코호트, 과거 파일로 앞당겨진(moved) / 새로 관측된(new)
+    C = T[(T["_cage"] >= 15) & (T["_cage"] <= 24) & T["_hocc"].notna()]
     hym, h1ym = C["_hocc"].dt.strftime("%Y-%m"), C["_h1occ"].dt.strftime("%Y-%m")
     moved = C["_h1occ"].notna() & (hym < h1ym)
     new = C["_h1occ"].isna()
@@ -701,7 +701,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "archive": Q["archive"], "files": Q["inspect_files"], "event_period": Q["event_period"],
         "class_table": class_table, "checks": history_checks,
         "mkit_first_observed": {"series": mkit_series, "by_year": mkit_by_year, "totals": mkit_totals,
-                                "note": "운행중 만 15~23년 코호트의 최초 관측 수시 월. 기존 공개 월별 실적에 더하지 않는 검증 계열"},
+                                "note": "운행중 만 15~24년 코호트의 최초 관측 수시 월. 기존 공개 월별 실적에 더하지 않는 검증 계열"},
         "rules": {"window": "max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시 제외(교체 검사)", "potential_requires": "만 15년 도달일 ≥ " + str(cov_ok_from.date()),
                   "t_kit_label": "T kit 추정 · 공개 이력 미관측", "absence_proven": "공개 파일 미관측은 설치주기 전체 부재 입증이 아님 (입증 0대)"},
     }
@@ -814,8 +814,8 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "focus_maker": next((i for i, n in enumerate(makers) if n.startswith("현대엘리베이터")), 0),
         "availability": {
             **texts["availability"],
-            "MOD_T": {"status": "추정", "basis": f"기준일 운행중 NI·RM 만 24년 이상 · {Q['mkit_from']} 이후 현 설치주기 적격 수시 미관측. RM 전용 잠재(MOD 잠재 제외). 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-15)"},
-            "potential": {"status": "추정", "basis": f"운행중 NI·RM(NI 최초설치일·RM 교체일 기준 만 경과연수). 공통 잠재(RM·MOD) = 만 15~23년 · {Q['mkit_from']}~{Q['inspect_coverage'][1]} 현 설치주기 적격 수시 미관측. 만 24년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재. 총량은 공통 물량 1회. 설치주기 전체 부재 입증 아님 (2026-12-15)"},
+            "MOD_T": {"status": "추정", "basis": f"기준일 운행중 NI·RM 만 25년 이상 · {Q['mkit_from']} 이후 현 설치주기 적격 수시 미관측. RM 전용 잠재(MOD 잠재 제외). 정밀검사 차수·통과 조건은 사용하지 않음 (2026-12-15, 경계 25년 2026-12-22)"},
+            "potential": {"status": "추정", "basis": f"운행중 NI·RM(NI 최초설치일·RM 교체일 기준 만 경과연수). 공통 잠재(RM·MOD) = 만 15~24년(15년 정밀안전검사 시작) · {Q['mkit_from']}~{Q['inspect_coverage'][1]} 현 설치주기 적격 수시 미관측. 만 25년 이상(정기검사 주기 6개월, M kit·T kit 적용 추정)은 RM 전용 잠재. 총량은 공통 물량 1회. 설치주기 전체 부재 입증 아님 (2026-12-15, 경계 2026-12-22)"},
         },
         "coverage": {"inspection": Q["inspect_coverage"], "files": Q["inspect_files"]},
         "history": history,
@@ -977,14 +977,14 @@ def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev
                          "1 / 2 / 3~4 / 5~9 / 10대 이상 / 주소 없음으로 나눈 것. STO 경계(2대)와 속도 경계(105 m/min)가 구간 경계와 일치")
     # 운행중 NI·RM 기준일 분류(mclass) × 세그먼트, 경과연수 구간별
     T = inst[run_nr]
-    bands = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~23년", 21, 23), ("24년 이상", 24, 999)]
+    bands = [("15~17년", 15, 17), ("18~20년", 18, 20), ("21~24년", 21, 24), ("25년 이상", 25, 999)]
     pot = {}
     for lab, lo, hi in bands:
         x = T[(T["_cage"] >= lo) & (T["_cage"] <= hi)]
         pot[lab] = {"잠재 추정": cnt(x.loc[x["_mcls"] == 2, "_bs"]), "T kit 추정": cnt(x.loc[x["_mcls"] == 4, "_bs"]),
                     "M kit": cnt(x.loc[x["_mcls"] == 1, "_bs"]), "확인 필요(이력)": cnt(x.loc[x["_mcls"] == 3, "_bs"])}
     out["potential_by_age"] = pot
-    out["potential_total"] = cnt(T.loc[(T["_mcls"] == 2) & (T["_cage"] >= 15) & (T["_cage"] <= 23), "_bs"])
+    out["potential_total"] = cnt(T.loc[(T["_mcls"] == 2) & (T["_cage"] >= 15) & (T["_cage"] <= 24), "_bs"])
     out["t_kit_total"] = cnt(T.loc[T["_mcls"] == 4, "_bs"])
     # 월별 이벤트: 연도 × 유형 × 세그먼트 (최종 events와 같은 행)
     E = ev.assign(y=ev["ym"].str[:4])

@@ -219,6 +219,7 @@
   const SEG_CHK = HAS_SEG ? DIMS.bseg.indexOf("확인 필요") : -1;
   const SEG_ORDER = HAS_SEG ? DIMS.bseg.map((_, i) => i) : [];
   const SEG_INFO = META.building_segment || {};
+  const SEG_OVR = (SEG_INFO.overrides && SEG_INFO.overrides.running) || 0;  // 세그먼트 개별 지정 대수 (2026-12-22, config/segment_overrides.csv)
   // 전체 = APT + APT外 + STO + 확인 필요 검산 문구 (같은 필터의 전체 값을 따로 집계해 비교)
   function segCheck(map, total, unit) {
     if (!HAS_SEG || map === null || total === null) return "";
@@ -1273,7 +1274,7 @@
       }));
       const maxV = Math.max(1, ...data.map((d) => (d.value[2] === "-" ? 0 : d.value[2])));
       document.getElementById("sgMatrixCheck").innerHTML = mx === null ? "선택 기간에 이 지표 자료가 없습니다 —" :
-        `검산 · 칸 합계 ${fmtN(sum)} ${sum === mTot ? "=" : "≠"} 같은 필터 전체 ${fmtN(mTot)}${sum === mTot ? "" : ' <span class="calc-na">불일치</span>'} · STO 규칙 칸 합계 ${fmtN(BU_STO.reduce((a, u) => a + SP_STO.reduce((x, s) => x + ((mx.get(`${u}|${s}`)) || 0), 0), 0))}대`;
+        `검산 · 칸 합계 ${fmtN(sum)} ${sum === mTot ? "=" : "≠"} 같은 필터 전체 ${fmtN(mTot)}${sum === mTot ? "" : ' <span class="calc-na">불일치</span>'} · STO 규칙 칸 합계 ${fmtN(BU_STO.reduce((a, u) => a + SP_STO.reduce((x, s) => x + ((mx.get(`${u}|${s}`)) || 0), 0), 0))}대${SEG_OVR ? ` · STO에는 속도 미상 개별 지정 ${fmtN(SEG_OVR)}대(운행 기준)가 따로 포함됨(규칙 칸 밖)` : ""}`;
       chart("sgMatrix", {
         tooltip: { formatter: (x) => `건물당 호기수 ${esc(DIMS.bunits[x.value[1]])} · 정격속도 ${esc(DIMS.speed[x.value[0]])}<br>${x.value[2] === "-" ? "데이터 없음" : tipN(x.value[2]) + " · 전체의 " + (mTot ? ((x.value[2] / mTot) * 100).toFixed(1) + "%" : "—")}` },
         grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
@@ -1303,7 +1304,7 @@
         { key: "m", label: "지표", left: true }, { key: "sim", label: "사용자 조건(대)", fmt: fmtN }, { key: "simSh", label: "비중", fmt: (v) => fmtPct(v) },
         { key: "sto", label: "STO 규칙(대)", fmt: fmtN }, { key: "stoSh", label: "비중", fmt: (v) => fmtPct(v) },
         { key: "diff", label: "차이(대)", fmt: (v) => (v === null ? NA : (v > 0 ? "+" : "") + v.toLocaleString("ko-KR")) },
-      ], simRows) + `<div class="note">비중 분모 = 같은 필터의 지표 전체 · 사용자 조건 = 호기수 ≤ ${SIM_UNITS.find((x) => x[2] === su)[1].replace(" (STO 규칙)", "")}, 속도 ≤ ${SIM_SPEEDS.find((x) => x[2] === ss)[1].replace(" (STO 규칙)", "")}, 층수 ≤ ${SIM_FLOORS.find((x) => x[2] === sf)[1]} · 운행·잠재는 기준일, NI·RM·M kit는 ${esc(p.label)}</div>`;
+      ], simRows) + `<div class="note">비중 분모 = 같은 필터의 지표 전체 · 사용자 조건 = 호기수 ≤ ${SIM_UNITS.find((x) => x[2] === su)[1].replace(" (STO 규칙)", "")}, 속도 ≤ ${SIM_SPEEDS.find((x) => x[2] === ss)[1].replace(" (STO 규칙)", "")}, 층수 ≤ ${SIM_FLOORS.find((x) => x[2] === sf)[1]} · 운행·잠재는 기준일, NI·RM·M kit는 ${esc(p.label)}${SEG_OVR ? ` · STO 세그먼트에는 정격속도 미상이라 규칙 칸 밖인 개별 지정 ${fmtN(SEG_OVR)}대가 포함되어, 같은 조건이어도 차이가 생길 수 있음` : ""}</div>`;
       EXTRA_CSV.sgSim = { name: "sto_condition_compare", title: "사용자 조건(가정) vs STO 규칙", rows: simRows,
         cols: [{ label: "지표", key: "m" }, { label: "사용자 조건(대)", csv: (r) => csvNum(r.sim) }, { label: "사용자 조건 비중(%)", csv: (r) => csvPct(r.simSh) },
           { label: "STO 규칙(대)", csv: (r) => csvNum(r.sto) }, { label: "STO 비중(%)", csv: (r) => csvPct(r.stoSh) }, { label: "전체(대)", csv: (r) => csvNum(r.tot) }] };

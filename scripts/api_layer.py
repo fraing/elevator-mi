@@ -40,7 +40,7 @@ LOAD_EDGES = [750, 1000, 1600]
 BUNIT_EDGES = [1, 2, 4, 9]
 N_SPEED, N_FLOOR, N_LOAD, N_BUNIT = 6, 6, 5, 6
 SEG_LABELS = ["APT", "APT外", "STO", "확인 필요"]
-SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑"]
+SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑", "개별 지정 (config/segment_overrides.csv)"]
 ATTR_COLS = ["mk", "rg", "bt", "et", "speed", "floors", "load", "bs", "bu"]
 ECOLS = ["ym", "kind", "maker", "region", "btype", "etype", "speed", "floors", "load", "bseg", "bunits"]
 INSTALL_REN = {"elevatorNo": "승강기고유번호", "frstInstallationDe": "최초설치일자", "installationDe": "설치일자", "companyNm": "제조업체",
@@ -109,6 +109,9 @@ class Mappings:
         self.btype = {(r["건물용도(대)"], r["건물용도(소)"]): r["화면 건물용도"] for r in read_cfg_csv("building_type_mapping.csv")}
         self.seg = {(r["건물용도(대)"].strip(), r["건물용도(소)"].strip()): r["비STO 세그먼트"].strip()
                     for r in read_cfg_csv("building_segment_mapping.csv")}
+        # 승강기별 개별 지정 (build_live_data.segment_overrides와 같은 파일)
+        self.seg_ov = ({r["승강기고유번호"].strip(): r["세그먼트"].strip() for r in read_cfg_csv("segment_overrides.csv")}
+                       if os.path.exists(os.path.join(CFG, "segment_overrides.csv")) else {})
 
     def maker_std(self, raw):
         """build_live_data.map_names와 같다: 원본 표기 → NFKC 정리 표기 → 정리된 원본(빈 값이면 미상)."""
@@ -304,6 +307,8 @@ def install_events(paths, ref, as_of, api_end, scope, labels, maps):
         n = (ref.bcnt.get(k, 0) + new_cnt.get(k, 0)) if k else None
         linked += k in ref.bcnt
         r["bs"], r["_bs_why"] = building_segment(maps, r.get("건물용도(대)"), r.get("건물용도(소)"), n, r["_sp"])
+        if r["_id"] in maps.seg_ov:
+            r["bs"], r["_bs_why"] = SEG_LABELS.index(maps.seg_ov[r["_id"]]), len(SEG_REASONS) - 1
         r["bu"] = bunit_band(n)
     info["segment_building_key_linked_rows"] = linked
     info["months"] = month_range(as_of + dt.timedelta(days=1), api_end)

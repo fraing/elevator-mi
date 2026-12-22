@@ -99,7 +99,16 @@ def bunit_band(n):
     return out.astype(np.int64)
 
 
-SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑"]
+SEG_REASONS = ["STO 조건 충족", "공동주택", "그 밖의 확인된 용도", "STO 판정 불가 · 속도 없음", "STO 판정 불가 · 건물 주소 없음", "용도 결측", "용도 미매핑", "개별 지정 (config/segment_overrides.csv)"]
+
+
+def segment_overrides():
+    """승강기별 세그먼트 개별 지정 (2026-12-22 Frank: 속도 미상 4대 STO 간주, 일반 규칙 아님). {고유번호: 세그먼트 라벨}"""
+    p = os.path.join(CFG, "segment_overrides.csv")
+    if not os.path.exists(p):
+        return {}
+    m = pd.read_csv(p, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    return dict(zip(m["승강기고유번호"].str.strip(), m["세그먼트"].str.strip()))
 TOP_MAINT = 10
 # V0.5 Service: 업체명이 아니라 상태를 적은 것으로 보이는 표준명 (진단·표시만, 집계 분류는 매핑표 그대로 · 확인 필요)
 SERVICE_NON_COMPANY_HINTS = ["보수안함", "자체보수", "확인불가"]
@@ -339,6 +348,12 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
     Q["speed_missing_rows"] = int(sp_raw.isna().sum())
     inst["_speed_mmin"] = sp_raw
     inst["_bs"], inst["_bs_why"] = building_segment(inst[c["bt_l"]], inst[c["bt_s"]], inst["_bunits"], sp_raw)
+    ov = segment_overrides()
+    if ov:
+        hit = inst["_id"].isin(list(ov))
+        inst.loc[hit, "_bs"] = inst.loc[hit, "_id"].map(lambda i: SEG_LABELS.index(ov[i])).astype(np.int64)
+        inst.loc[hit, "_bs_why"] = len(SEG_REASONS) - 1
+        Q["segment_overrides"] = {"listed": len(ov), "matched": int(hit.sum())}
     inst["_bu"] = bunit_band(inst["_bunits"])
     inst["_floors"], fl = band(inst[c["floors"]], [6, 15, 25, 40], FLOOR_LABELS)
     Q["floors_non_integer_rows"] = int((fl.notna() & (fl % 1 != 0)).sum())
@@ -845,7 +860,7 @@ def build(install_paths, inspect_paths, as_of, out_dir, processed_dir=None, scop
         "explorer": {"connected": False},
         **({"api_through": texts["api_through"]} if "api_through" in texts else {}),
         "building_segment": {k: seg_summary[k] for k in ("order", "rule", "sto_max_units", "sto_max_speed_mmin", "running", "running_check_by_reason",
-                                                                  "bunit_labels", "bunit_rule", "running_bunits_speed")},
+                                                                  "bunit_labels", "bunit_rule", "running_bunits_speed", "overrides")},
         "mclass_meta": MCLS_META, "mkit_from": Q["mkit_from"],
         "service": {k: svc_summary[k] for k in ("as_of", "metric", "rule", "running", "std_companies", "top", "other", "unknown",
                                                 "non_company_hints", "unavailable")},
@@ -948,6 +963,9 @@ def segment_summary(inst, run, run_nr, ev, months, as_of_ts, c, api_info, api_ev
                    "나머지 중 공동주택 = APT, 그 밖에 용도가 확인된 값 = APT外. 호기수 = 같은 건물 주소(괄호 제외)의 제품 범위 내·폐지 아닌 스냅샷 승강기 수"
                    "(설치 API 월은 + 스냅샷에 없는 API 신규 ID). STO 여부를 모르거나(속도·주소 없음) 용도 결측·미매핑이면 확인 필요."}
     out["running"] = dict(cnt(R["_bs"]), total=int(len(R)))
+    ovr = R["_bs_why"] == len(SEG_REASONS) - 1
+    out["overrides"] = {"file": "config/segment_overrides.csv", "running": int(ovr.sum()), "running_by_segment": cnt(R.loc[ovr, "_bs"]),
+                        "basis": "승강기별 개별 지정(일반 규칙 아님). 2026-12-22 Frank: 정격속도 미상·호기수 2대 이하 4대를 STO로 간주. 호기수×속도 STO 규칙 칸 밖(속도 미상)에 있음"}
     why = R.groupby(["_bs", "_bs_why"]).size()
     out["running_check_by_reason"] = {SEG_REASONS[w]: int(why.get((3, w), 0)) for w in range(len(SEG_REASONS)) if why.get((3, w), 0)}
     out["running_by_reason"] = {f"{SEG_LABELS[s]}|{SEG_REASONS[w]}": int(v) for (s, w), v in why.items()}

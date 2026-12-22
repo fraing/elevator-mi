@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import insight_rules  # noqa: E402
+import region_geo  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -24,6 +25,9 @@ def main():
     rules = insight_rules.load()
     if rules is not None:
         meta["insight_rules"] = rules
+    # V0.9: 시도 표준 교차표(metadata.region_standard) + 지도 경계(EMI_GEO). 큐브의 region 인덱스·라벨은 그대로
+    region_std, geo = region_geo.build(meta["dims"]["region"])
+    meta["region_standard"] = region_std
     data = {
         "metadata": meta,
         "events": json.loads(read("data", "public", "events_cube.json")),
@@ -35,6 +39,7 @@ def main():
         ("/*__CSS__*/", read("src", "style.css")),
         ("/*__ECHARTS__*/", read("vendor", "echarts.min.js").replace("</script", "<\\/script")),
         ("/*__DATA__*/", data_js),
+        ("/*__GEO__*/", json.dumps(geo, ensure_ascii=False, separators=(",", ":"))),
         ("/*__INSIGHTS__*/", read("src", "insights.js")),
         ("/*__APP__*/", read("src", "app.js")),
     ]:

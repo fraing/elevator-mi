@@ -1,4 +1,4 @@
-/* Elevator Market Intelligence · V0.8 (LIVE: NI·RM·M kit 2018~ 월별 + 규칙 기반 Market Signals / DEMO 겸용)
+/* Elevator Market Intelligence · V0.9 (LIVE: NI·RM·M kit 2018~ 월별 + 규칙 기반 Market Signals + Regional 시도 지도 / DEMO 겸용)
  * 모든 KPI·차트·표·CSV는 아래 agg()가 같은 필터 상태(S)로 계산한 결과만 사용한다.
  * 데이터 형식은 docs/DATA_CONTRACT.md 참조.
  */
@@ -125,9 +125,9 @@
   }
   // 세그먼트 정의 (2026-12-11 확정): NI / RM / MOD(M kit, T kit)
   const MOD_ALL = [KIND.MOD_M, KIND.MOD_T];
-  // 잠재 RM·MOD: 최초설치일=설치일(NI) 승강기 중 15~23년차, 3단계 주홍색
-  const POT_BANDS = [DIMS.age.indexOf("15~17년"), DIMS.age.indexOf("18~20년"), DIMS.age.indexOf("21~23년")];
-  const POT_LABELS = ["15~17년차", "18~20년차", "21~23년차"];
+  // 잠재 RM·MOD: 최초설치일=설치일(NI) 승강기 중 15~24년차, 3단계 주홍색
+  const POT_BANDS = [DIMS.age.indexOf("15~17년"), DIMS.age.indexOf("18~20년"), DIMS.age.indexOf("21~24년")];
+  const POT_LABELS = ["15~17년차", "18~20년차", "21~24년차"];
   const POT_COLORS = ["#FFC4A3", "#FF8A4C", "#E8590C"];
   const ORIGIN_NI = DIMS.origin.indexOf("최초설치일=설치일");
   const ORIGIN_RM = DIMS.origin.indexOf("최초설치일≠설치일");
@@ -140,10 +140,10 @@
     const po = S.page === "mod" ? local.potOrigin : "ALL"; // NI·RM 구분 조회는 RM·MOD 화면에서만
     const f = baseFlt(Object.assign(po === "NI" ? { origin: ORIGIN_NI } : po === "RM" ? { origin: ORIGIN_RM } : {}, extra || {})); f.cycle_age = f.age; delete f.age; return f; // 판정 불가 origin은 cycle_age "미상"이라 자동 제외
   }
-  // 24년 이상: 법정 조치 기한(24년)이 지나 실질 잠재 시장이 아님 → 그래프에는 회색으로 표시, 잠재 합계에서 제외
-  const OVER_BAND = DIMS.age.indexOf("24년 이상");
+  // 25년 이상: 법정 조치 기한(25년)이 지나 실질 잠재 시장이 아님 → 그래프에는 회색으로 표시, 잠재 합계에서 제외
+  const OVER_BAND = DIMS.age.indexOf("25년 이상");
   const CHART_BANDS = POT_BANDS.concat([OVER_BAND]);
-  const CHART_LABELS = POT_LABELS.concat(["24년 이상"]);
+  const CHART_LABELS = POT_LABELS.concat(["25년 이상"]);
   const CHART_COLORS = POT_COLORS.concat(["#C3CAD1"]);
   // MOD 이력이 있는 승강기는 잠재 시장 화면에서 집계·표시하지 않음 (2026-12-11 사용자 확정)
   const NO_MOD = DIMS.mod_hist.indexOf("MOD 이력 없음");
@@ -151,8 +151,8 @@
   const AV = META.availability || {};
   // 기준일 시장 분류 (2026-12-14 NI·RM 공통): mclass 차원이 있으면 M kit·잠재 추정·확인 필요·T kit 추정을 이 값으로 집계
   const MC = DIMS.mclass ? { M: DIMS.mclass.indexOf("M kit"), POT: DIMS.mclass.indexOf("잠재 추정"), CHK: DIMS.mclass.indexOf("확인 필요"),
-    K: DIMS.mclass.findIndex((x) => x.startsWith("T kit")), OBS24: Math.max(DIMS.mclass.indexOf("24년 이상 수시 관측"), DIMS.mclass.indexOf("24년 이상 M kit")) } : null;
-  // 2026-12-15 MOD 판정·잠재 개편: 만 24년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재, 15~23년 미관측은 RM·MOD 공통 잠재. metadata.mclass_meta가 있으면 이 모드
+    K: DIMS.mclass.findIndex((x) => x.startsWith("T kit")), OBS24: Math.max(DIMS.mclass.indexOf("25년 이상 수시 관측"), DIMS.mclass.indexOf("25년 이상 M kit")) } : null;
+  // 2026-12-15 MOD 판정·잠재 개편: 만 25년 이상(M kit·T kit 적용 추정)은 RM 전용 잠재, 15~24년 미관측은 RM·MOD 공통 잠재. metadata.mclass_meta가 있으면 이 모드
   const POT_V2 = !!(MC && META.mclass_meta);
   const MKIT_FROM = META.mkit_from || "2019-03-28";
   const K_MODE = !!(MC && AV.MOD_T && AV.MOD_T.status === "추정");  // T kit = 기준일 추정 물량 (2026-12-14)
@@ -167,7 +167,7 @@
   const MOD_NAME = T_UNVERIFIED ? "M kit" : "MOD";
   const MK_NOTE = M_OBSERVED ? " (최초 관측월)" : "";
   const MY_FIRST = META.event_coverage && META.event_coverage.MOD_M ? META.event_coverage.MOD_M[0].slice(0, 4) : "—";
-  // 잠재 막대: 15~23년 = 잠재 추정(공개 이력 수시 미관측), 24년 이상(회색) = T kit 추정. mclass가 없으면 예전 mod_hist 기준
+  // 잠재 막대: 15~24년 = 잠재 추정(공개 이력 수시 미관측), 25년 이상(회색) = T kit 추정. mclass가 없으면 예전 mod_hist 기준
   function potAgeMap(extra, group) {
     const g = group || [POT_AGE];
     if (!MC) return agg(BASE, { flt: potFlt(Object.assign({ mod_hist: NO_MOD }, extra || {})), group: g });
@@ -219,6 +219,7 @@
   const SEG_CHK = HAS_SEG ? DIMS.bseg.indexOf("확인 필요") : -1;
   const SEG_ORDER = HAS_SEG ? DIMS.bseg.map((_, i) => i) : [];
   const SEG_INFO = META.building_segment || {};
+  const SEG_OVR = (SEG_INFO.overrides && SEG_INFO.overrides.running) || 0;  // 세그먼트 개별 지정 대수 (2026-12-22, config/segment_overrides.csv)
   // 전체 = APT + APT外 + STO + 확인 필요 검산 문구 (같은 필터의 전체 값을 따로 집계해 비교)
   function segCheck(map, total, unit) {
     if (!HAS_SEG || map === null || total === null) return "";
@@ -228,6 +229,16 @@
     return `<span class="${ok ? "" : "calc-na"}">전체 ${fmtNU(total, unit || "대")} = ${DIMS.bseg.map((n, i) => `${esc(n)} ${fmtN(parts[i])}`).join(" + ")}${ok ? "" : ` (합계 ${fmtN(sum)} 불일치)`}</span>`;
   }
   const SEG_NOTE = HAS_SEG ? `세그먼트: STO = 건물당 호기수 ${SEG_INFO.sto_max_units || 2}대 이하 그리고 정격속도 ${SEG_INFO.sto_max_speed_mmin || 105}m/min 이하(용도 무관) · APT = 나머지 중 공동주택 · APT外 = 나머지 중 그 밖에 용도가 확인된 건물 · 확인 필요 = 속도·건물 주소가 없어 STO 여부를 모르거나 용도가 없는 승강기 · 호기수는 기준일 설치 스냅샷의 같은 건물 주소 대수(설치 API 월은 신규 호기 포함)` : "";
+  // 오버뷰 NI·RM·M kit 다중 선택 필터 (2026-12-22 Frank): 기본 3개 모두, 최소 1개는 남김
+  const OV_KINDS = () => [["NI", "NI", [KIND.NI], "#007D75"], ["RM", "RM", [KIND.RM], "#4978AD"], ["MK", MOD_NAME, MOD_KINDS, "#E8590C"]];
+  const kindSel = (key) => (local[key] || "NI,RM,MK").split(",").filter(Boolean);
+  const kindBtn = (key) => { const on = kindSel(key); return `<div class="kindseg" role="group" aria-label="표시할 세그먼트">${OV_KINDS().map(([k, l, , c]) => { const o = on.includes(k); return `<button data-kindtog="${key}|${k}" class="${o ? "on" : ""}" aria-pressed="${o}" style="--kc:${c}" title="${o ? "누르면 숨김" : "누르면 표시"}"><span class="kbox">${o ? "✓" : ""}</span>${l}</button>`; }).join("")}</div>`; };
+  // 잠재시장 기준 (2026-12-22 Frank): 만 15 / 18 / 21 / 25년 경계와 근거
+  const potCriteria = (compact) => `<div class="pot-criteria${compact ? " compact" : ""}">
+    <div class="pc-item pc-common"><div class="pc-age">${POT_LABELS.map((l, i) => `<span class="pc-chip" style="background:${POT_COLORS[i]}">${l.replace("년차", "년")}</span>`).join("")}</div>
+      <div class="pc-txt"><b>RM·MOD 공통 잠재 (만 15~24년)</b> · 만 15년부터 정밀안전검사 실시 → 교체(RM)·부분교체(M kit) 수요 시작</div></div>
+    <div class="pc-item pc-rm"><div class="pc-age"><span class="pc-chip" style="background:#C3CAD1;color:#18232D">25년 이상</span></div>
+      <div class="pc-txt"><b>RM 전용 잠재 (만 25년 이상)</b> · 정기검사 주기 6개월로 단축 · 정상 운행 중이면 T kit 적용으로 보아 M kit 필요 없음 → MOD 잠재에서 뺌</div></div></div>`;
   const segBtn = () => (HAS_SEG ? `<div class="seg">${[["seg", "세그먼트"], ["btype", "상세 용도"]].map(([k, l]) => `<button data-btview="${k}" class="${local.btView === k ? "on" : ""}">${l}</button>`).join("")}</div>` : "");
   const SEG_VIEW = () => HAS_SEG && local.btView === "seg";
   // 세그먼트별 당기 vs 비교 기간 막대 (이벤트 큐브). 반환: 당기 Map(세그먼트 → 대수)
@@ -303,7 +314,7 @@
     ["service", "Service Market", "유지관리 시장 (기준일 스냅샷)"],
     ["competitor", "Competitor Analysis", "제조사별 점유율과 세그먼트 강점"],
     ["segment", "Segment Analysis", "APT · APT外 · STO 세그먼트와 STO 조건 분석"].concat(HAS_SEG ? [] : ["soon"]),
-    ["regional", "Regional Analysis", "시도·시군구 분포", "soon"],
+    ["regional", "Regional Analysis", "시도 지도·순위표 · 세그먼트별 제조사 구성"].concat(META.region_standard && window.EMI_GEO ? [] : ["soon"]),
     ["explorer", "Data Explorer", "원천·정제 데이터 조회"],
     ["datamgmt", "Data Management", "출처·기준일·품질 상태"],
   ];
@@ -326,9 +337,9 @@
       ? `<b>DEMO</b> · 화면의 수치는 모두 가상 값입니다. 실제 시장 실적이나 공단 공식 통계가 아니며, 실제 데이터는 아직 연결되지 않았습니다. (DEMO 기준월 ${META.reference_month})`
       : "";
     document.getElementById("demoBanner").style.display = IS_DEMO ? "" : "none";
-    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.8 실데이터 · 자동 인사이트 · 설치 API ${MONTHS[API_FROM]}~` : "V0.8 실데이터 · 자동 인사이트");
+    const sub = document.querySelector(".brand-sub"); if (sub) sub.textContent = IS_DEMO ? "V0.1 프로토타입 (DEMO)" : (API_ON ? `V0.9 실데이터 · 지역 지도 · 설치 API ${MONTHS[API_FROM]}~` : "V0.9 실데이터 · 지역 지도");
     const src = document.getElementById("dataSrc"); if (src) src.textContent = IS_DEMO ? "데이터: 가상 DEMO" : `데이터: 공공데이터포털 · 기준일 ${META.data_as_of}`;
-    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.8"}`;
+    document.title = `Elevator Market Intelligence · ${IS_DEMO ? "V0.1 DEMO" : "V0.9"}`;
   }
 
   function opt(v, label, cur) { return `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${esc(label)}</option>`; }
@@ -515,19 +526,20 @@
         ${kpi("Service 관리 대수 (운행중)", fmtN(run), "대", `${DIMS.maker[fm]} 관리 ${fmtNU(fmMaint, "대")} · 점유율 ${fmtPct(share(fmMaint, run))}`)}
         ${kpi(`${DIMS.maker[fm]} NI M/S`, fmtPct(fmSh), "", `${p.cmpLabel} 대비 ${fmtPp(ppDiff(fmSh, fmShP))}`)}
         ${POT_UNVERIFIED
-          ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(pot, "대")} · 이력 미확인 ${fmtNU(unv, "대")}`)
-          : POT_V2 ? kpi("MOD 잠재 · 공통 (15~23년)", fmtN(pot), "대", `RM 잠재 ${fmtNU(pot + (potMap.get(OVER_BAND) || 0), "대")} (24년 이상 RM 전용 포함) · 운행 대수의 ${fmtPct(share(pot, run))}`)
-          : K_MODE ? kpi("잠재 RM·MOD 추정 (15~23년차)", fmtN(pot), "대", `공개 이력 수시 미관측 · 확인 필요 ${fmtNU(chkTot, "대")} 별도 · 운행 대수의 ${fmtPct(share(pot, run))}`)
-          : kpi("잠재 RM·MOD (15~23년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
+          ? kpi("잠재 RM·MOD (15~24년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(pot, "대")} · 이력 미확인 ${fmtNU(unv, "대")}`)
+          : POT_V2 ? kpi("MOD 잠재 · 공통 (15~24년)", fmtN(pot), "대", `RM 잠재 ${fmtNU(pot + (potMap.get(OVER_BAND) || 0), "대")} (25년 이상 RM 전용 포함) · 운행 대수의 ${fmtPct(share(pot, run))}`)
+          : K_MODE ? kpi("잠재 RM·MOD 추정 (15~24년차)", fmtN(pot), "대", `공개 이력 수시 미관측 · 확인 필요 ${fmtNU(chkTot, "대")} 별도 · 운행 대수의 ${fmtPct(share(pot, run))}`)
+          : kpi("잠재 RM·MOD (15~24년차)", fmtN(pot), "대", `${POT_SCOPE} · MOD 이력 없음 확인 기준 · 운행 대수의 ${fmtPct(share(pot, run))}`)}
       </div>
       ${signalsCard(computeSignals(), 6)}
-      <div class="card span-8"><div class="card-head"><div><h2>월별 NI·RM·MOD 추이 ${demoTag}</h2>
-        <div class="desc">최근 24개월 · 기준월 ${p.endIdx !== null ? MONTHS[p.endIdx] : "—"}까지 · ${META.event_coverage && META.event_coverage.MOD_M ? `M kit 월별 실적은 ${META.event_coverage.MOD_M[0]}부터 · ` : ""}${K_MODE ? `M kit${MK_NOTE} · T kit 추정은 기준일 물량이라 추이에 없음` : T_UNVERIFIED ? `M kit${MK_NOTE}만 표시, T kit 확인 필요` : "MOD = M kit + T kit"}</div></div></div>
+      <div class="card span-8"><div class="card-head"><div><h2>월별 NI·RM·${MOD_NAME} 추이 ${demoTag}</h2>
+        <div class="desc">최근 24개월 · 기준월 ${p.endIdx !== null ? MONTHS[p.endIdx] : "—"}까지 · ${META.event_coverage && META.event_coverage.MOD_M ? `M kit 월별 실적은 ${META.event_coverage.MOD_M[0]}부터 · ` : ""}${K_MODE ? `M kit${MK_NOTE} · T kit 추정은 기준일 물량이라 추이에 없음` : T_UNVERIFIED ? `M kit${MK_NOTE}만 표시, T kit 확인 필요` : "MOD = M kit + T kit"}</div></div><div class="tools">${kindBtn("ovTrendK")}</div></div>
         <div class="chart" id="ovTrend"></div></div>
       <div class="card span-4"><h2>제조사별 NI 점유율 ${demoTag}</h2><div class="desc">${p.label} · 막대를 누르면 제조사 선택</div>
         <div class="chart" id="ovShare"></div></div>
-      <div class="card span-6"><h2>건물용도별 NI 규모 ${demoTag}</h2><div class="desc">${p.label} · 막대를 누르면 해당 용도로 좁혀 봅니다</div>
-        <div class="chart short" id="ovBtype"></div></div>
+      <div class="card span-6"><div class="card-head"><div><h2>건물용도별 규모 · Top 10 ${demoTag}</h2><div class="desc">${p.label} · 선택한 세그먼트 합계 상위 10개 상세 용도 · 막대를 누르면 해당 용도로 좁혀 봅니다</div></div>
+        <div class="tools">${kindBtn("ovBtK")}</div></div>
+        <div class="chart" id="ovBtype"></div><div class="note" id="ovBtNote"></div></div>
       <div class="card span-6"><h2>요약 지표 ${demoTag}</h2><div class="desc">${p.label} vs ${p.cmpLabel}</div><div id="ovTable"></div></div>`;
 
     // 추이
@@ -536,19 +548,20 @@
       document.getElementById("ovTrend").outerHTML = `<div class="empty"><div class="big">선택한 기간에 데이터가 없습니다</div>기준 월을 바꿔 보세요.</div>`;
     } else {
       const idx = []; for (let i = Math.max(0, end - 23); i <= end; i++) idx.push(i);
+      const trK = kindSel("ovTrendK");
       const niM = agg(EV, { flt: evFlt(), ym: idx, kind: [KIND.NI], group: ["ym"] });
       const rmMo = agg(EV, { flt: evFlt(), ym: idx, kind: [KIND.RM], group: ["ym"] });
       const modMo = agg(EV, { flt: evFlt(), ym: idx, kind: MOD_KINDS, group: ["ym"] });
       chart("ovTrend", {
         tooltip: { trigger: "axis", valueFormatter: tipN },
-        legend: { top: 0, right: 0, data: ["NI", "RM", MOD_NAME] },
+        legend: { top: 0, right: 0, data: trK.map((k) => (k === "MK" ? MOD_NAME : k)), selectedMode: false },
         xAxis: { type: "category", data: idx.map((i) => MONTHS[i].replace("-", ".")), axisLabel },
         yAxis: { type: "value", axisLabel, splitLine },
         series: [
-          { name: "NI", type: "bar", data: idx.map((i) => niM.get(i) || 0), itemStyle: { color: "#007D75" }, barMaxWidth: 18 },
-          { name: "RM", type: "line", data: idx.map((i) => rmMo.get(i) || 0), itemStyle: { color: "#4978AD" }, symbolSize: 5 },
-          { name: MOD_NAME, type: "line", data: idx.map((i) => (allCovered(MOD_KINDS, [i]) ? modMo.get(i) || 0 : null)), itemStyle: { color: "#E8590C" }, symbolSize: 5 },
-        ],
+          { k: "NI", name: "NI", type: "bar", data: idx.map((i) => niM.get(i) || 0), itemStyle: { color: "#007D75" }, barMaxWidth: 18 },
+          { k: "RM", name: "RM", type: "line", data: idx.map((i) => rmMo.get(i) || 0), itemStyle: { color: "#4978AD" }, symbolSize: 5 },
+          { k: "MK", name: MOD_NAME, type: "line", data: idx.map((i) => (allCovered(MOD_KINDS, [i]) ? modMo.get(i) || 0 : null)), itemStyle: { color: "#E8590C" }, symbolSize: 5 },
+        ].filter((x) => trK.includes(x.k)).map(({ k, ...x }) => x),
       });
     }
     // 제조사 점유율
@@ -563,14 +576,25 @@
         itemStyle: { color: mkColor(r.maker), opacity: S.maker === null || S.maker === r.idx ? 1 : 0.35 } })),
         label: { show: true, position: "right", formatter: (x) => (x.value * 100).toFixed(1) + "%", fontSize: 11 }, barMaxWidth: 16 }],
     }, (e) => setState({ maker: shRows[e.dataIndex].idx }));
-    // 건물용도
-    const bt = evBy([KIND.NI], p.cur, ["btype"]) || new Map();
-    const btRows = DIMS.btype.map((n, i) => ({ n, i, v: bt.get(i) || 0 }));
+    // 건물용도: 선택 세그먼트(NI·RM·M kit) 합계 상위 10개 상세 용도, 세그먼트별 묶음 막대 (2026-12-22)
+    const btK = kindSel("ovBtK");
+    const btDefs = OV_KINDS().filter(([k]) => btK.includes(k));
+    const btMaps = btDefs.map(([, , kinds]) => evBy(kinds, p.cur, ["btype"]));
+    const btAll = DIMS.btype.map((n, i) => ({ n, i, vs: btMaps.map((m) => (m ? m.get(i) || 0 : null)) }));
+    btAll.forEach((r) => (r.t = r.vs.reduce((a, v) => a + (v || 0), 0)));
+    const btRows = btAll.filter((r) => r.t > 0).sort((a, b) => b.t - a.t || a.i - b.i).slice(0, 10);
+    const btRest = btAll.filter((r) => !btRows.includes(r));
+    const naK = btDefs.filter((d, j) => !btMaps[j]).map(([, l]) => l);
+    document.getElementById("ovBtNote").innerHTML = `Top 10 밖 ${fmtN(btRest.filter((r) => r.t > 0).length)}개 용도 ${btDefs.map(([, l], j) => `${l} ${btMaps[j] ? fmtN(btRest.reduce((a, r) => a + (r.vs[j] || 0), 0)) : "—"}`).join(" · ")}`
+      + (naK.length ? ` · ${naK.join("·")}는 선택 기간에 월별 실적이 없어 표시하지 않음` : "");
     chart("ovBtype", {
-      tooltip: { trigger: "axis", valueFormatter: tipN },
+      tooltip: { trigger: "axis", formatter: (a) => `<b>${esc(btRows[a[0].dataIndex].n)}</b><br>` + a.map((x) => `${x.marker}${x.seriesName} ${tipN(x.value)}`).join("<br>") + (a.length > 1 ? `<br>합계 ${tipN(btRows[a[0].dataIndex].t)}` : "") },
+      legend: { top: 0, right: 0, data: btDefs.map(([, l]) => l), selectedMode: false },
+      grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
       xAxis: { type: "category", data: btRows.map((r) => r.n), axisLabel: { ...axisLabel, interval: 0, rotate: 30 } },
       yAxis: { type: "value", axisLabel, splitLine },
-      series: [{ type: "bar", data: btRows.map((r) => ({ value: r.v, itemStyle: { color: S.btype === r.i ? "#123C3A" : "#007D75" } })), barMaxWidth: 26 }],
+      series: btDefs.map(([, l, , c], j) => ({ name: l, type: "bar", barMaxWidth: 16, itemStyle: { color: c },
+        data: btRows.map((r) => ({ value: r.vs[j], itemStyle: { color: c, opacity: S.btype === null || S.btype === r.i ? 1 : 0.35 } })) })),
     }, (e) => setState({ btype: btRows[e.dataIndex].i }));
 
     const rows = [
@@ -839,7 +863,7 @@
       const conf = g(MH_M) + g(MH_T), abs = g(NO_MOD), un = g(UNVER);
       return { age: CHART_LABELS[i], target: conf + abs + un, rm: cvRm.get(k) || 0, conf, abs, un, pot: i < 3 ? (POT_UNVERIFIED && abs === 0 ? null : abs) : null, gray: i === 3 };
     });
-    // 기준일 분류표 (mclass): 대상 / 그중 RM / M kit / 잠재 추정 / 확인 필요 / T kit 추정 / 24년+ 수시 관측
+    // 기준일 분류표 (mclass): 대상 / 그중 RM / M kit / 잠재 추정 / 확인 필요 / T kit 추정 / 25년+ 수시 관측
     const mcMap = MC ? agg(BASE, { flt: potFlt(), group: [POT_AGE, "mclass"] }) : null;
     const mcRows = MC ? CHART_BANDS.map((k, i) => {
       const g = (c) => mcMap.get(`${k}|${c}`) || 0;
@@ -854,11 +878,11 @@
       <div class="kpis">
         ${kpi(`RM · ${MODE_LABEL[S.mode]}`, fmtN(rm), "대", `${p.cmpLabel} ${fmtYoY(growth(rm, rmP))} · 최초설치일≠설치일`)}
         ${kpi(`MOD M kit · ${MODE_LABEL[S.mode]}`, fmtN(mk), "대", `${p.cmpLabel} ${fmtYoY(growth(mk, mkP))}${MK_NOTE ? ` · 최초 관측월 (${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")})` : ""}`)}
-        ${POT_V2 ? kpi("RM 잠재 (기준일)", fmtN(pot + over), "대", `공통 15~23년 ${fmtNU(pot, "")} + 24년 이상 RM 전용 ${fmtNU(over, "")} · NI·RM 합산`)
-          + kpi("MOD 잠재 (기준일)", fmtN(pot), "대", `15~23년 공통 · ${POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ")} · 24년 이상 적용 추정 M kit ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "")} / T kit ${fmtNU(mcRows[3] ? mcRows[3].k : null, "")}`)
-          : K_MODE ? kpi("T kit 추정 (기준일)", fmtN(over), "대", `만 24년 이상 · 공개 이력 미관측 · 잠재 제외 · 24년+ 수시 관측 ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "대")} 별도`)
+        ${POT_V2 ? kpi("RM 잠재 (기준일)", fmtN(pot + over), "대", `공통 15~24년 ${fmtNU(pot, "")} + 25년 이상 RM 전용 ${fmtNU(over, "")} · NI·RM 합산`)
+          + kpi("MOD 잠재 (기준일)", fmtN(pot), "대", `15~24년 공통 · ${POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ")} · 25년 이상 적용 추정 M kit ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "")} / T kit ${fmtNU(mcRows[3] ? mcRows[3].k : null, "")}`)
+          : K_MODE ? kpi("T kit 추정 (기준일)", fmtN(over), "대", `만 25년 이상 · 공개 이력 미관측 · 잠재 제외 · 25년+ 수시 관측 ${fmtNU(mcRows[3] ? mcRows[3].o24 : null, "대")} 별도`)
           : T_UNVERIFIED ? kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, CHECK(AV.MOD_T.basis), "", "정밀검사 누적 4차 통과 근거 확보 전") : kpi(`MOD T kit · ${MODE_LABEL[S.mode]}`, fmtN(tk), "대", `${p.cmpLabel} ${fmtYoY(growth(tk, tkP))}`)}
-        ${POT_V2 ? "" : POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~23년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~23년차)" : "잠재 RM·MOD (15~23년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 24년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
+        ${POT_V2 ? "" : POT_UNVERIFIED ? kpi("잠재 RM·MOD (15~24년차)", CHECK(AV.potential.basis), "", `이력 없음 확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")} · 이력 미확인 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.un, 0), "대")} (합계에 넣지 않음)`) : kpi(K_MODE ? "잠재 RM·MOD 추정 (15~24년차)" : "잠재 RM·MOD (15~24년차)", fmtN(pot), "대", POT_LABELS.map((l, i) => `${l.replace("년차", "")} ${fmtNU(potV[i], "")}`).join(" · ") + (K_MODE ? ` · 추정 · 확인 필요 ${fmtNU(mcTotal.chk, "대")} 별도` : ` · 25년+ 4차 미통과 ${fmtNU(over, "대")}는 제외`))}
       </div>
       ${IS_DEMO ? "" : (() => { const ys = local.niYear; return `<div class="card span-12"><div class="card-head"><div><h2>연도별 RM · M kit 실적 ${demoTag}</h2>
         <div class="desc">${ys === "YTD" ? `각 연도 1~${S.month}월 동기간` : "연간"} · 막대 위 숫자 = 전년 대비 증감률 · M kit = NI·RM 현 설치주기 첫 적격 수시검사월(${esc(MKIT_FROM)} 이후, 사유 구분 없음, 승강기당 1회) · *는 일부 월만 있는 해 · ${MY_FIRST}년은 ${esc(MKIT_FROM.slice(5).replace("-", "/"))}부터의 부분 연도이고 그 전 수시가 있던 승강기도 첫 관측으로 잡혀 과대될 수 있음 · 막대를 누르면 그 연도 선택</div></div>
@@ -868,25 +892,26 @@
         <div class="chart" id="modMonthly"></div>
         ${IS_DEMO ? "" : `<div class="note" id="modRmNote">${(() => { const ix = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]).filter((v) => v !== undefined); const notes = [...new Set(ix.map(rmBasis).filter(Boolean))];
           return `RM 근거 (${S.year}년): ${notes.map(esc).join(" / ") || "—"}<br>M kit 월별 실적 기간 ${(META.event_coverage && META.event_coverage.MOD_M || []).join("~")} · M kit = NI·RM 현 설치주기 첫 적격 수시검사월(${esc(MKIT_FROM)} 이후, NI 설치 당일·RM 교체 다음 날부터, 용도변경·민원요청·부분교체 등 사유 구분 없음, 승강기당 1회, 실제 8대 안전부품 교체 여부는 확인 필요) · 기간 밖은 '—'. T kit·잠재 추정은 기준일 물량이라 월별 실적에 넣지 않습니다.`; })()}</div>`}</div>
+      ${POT_V2 ? `<div class="card span-12 pot-criteria-card"><h2>RM·MOD 잠재시장 기준</h2><div class="desc">기준일 운행중 NI·RM · NI는 최초설치일, RM은 최근 교체 설치일 기준 만 경과연수 · 경계 만 15 / 18 / 21 / 25년 · ${esc(MKIT_FROM)} 이후 적격 수시가 관측되면 M kit(잠재에서 뺌)</div>${potCriteria(false)}</div>` : ""}
       ${POT_V2 ? [["NI", "NI 기반 잠재시장", "최초설치일 기준 만 경과연수"], ["RM", "RM 기반 잠재시장", "최근 교체 설치일 기준 만 경과연수"]].map(([o, t, d]) => `<div class="card span-6"><div class="card-head"><div><h2>${t} ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div>
-        <div class="desc">기준일 운행중 ${o} · ${d} · 주홍 15~17 / 18~20 / 21~23년 = RM·MOD 공통 잠재(${esc(MKIT_FROM)} 이후 적격 수시 미관측) · 회색 24년 이상 = RM 전용 잠재(M kit·T kit 적용 추정) · 막대를 누르면 ${SEG_VIEW() ? "세그먼트" : "건물용도"} 필터</div>
+        <div class="desc">기준일 운행중 ${o} · ${d} · 주홍 15~17 / 18~20 / 21~24년 = RM·MOD 공통 잠재(${esc(MKIT_FROM)} 이후 적격 수시 미관측) · 회색 25년 이상 = RM 전용 잠재(M kit·T kit 적용 추정) · 막대를 누르면 ${SEG_VIEW() ? "세그먼트" : "건물용도"} 필터</div>
         <div class="chart tall" id="modPot${o}"></div><div class="note" id="modPot${o}Check"></div></div>`).join("") : `<div class="card span-5"><div class="card-head"><div><h2>경과연수별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div>
         ${HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div>
-        <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(24년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
+        <div class="desc">${K_MODE ? `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · 2018년 이후 공개 검사 이력에서 현 설치주기 수시검사 미관측분(추정) · 회색 = ${K_LABEL}(잠재 제외) · 막대를 누르면 경과연수 필터` : `기준일 운행중 · ${POT_SCOPE} · 만 경과연수 · MOD 이력(M kit·T kit) 승강기는 집계하지 않음 · 회색(25년 이상 4차 정밀검사 미통과)은 잠재 합계에서 제외 · 막대를 누르면 경과연수 필터`}</div>
         ${POT_UNVERIFIED ? `<div class="chart" id="modAge" style="display:none"></div><div id="modCov"></div>
           <div class="note">대상 = 기준일 운행중·유효 ID · ${POT_SCOPE}. RM의 MOD 이력은 교체 후 수시검사. 검사 이력 ${esc((META.coverage && META.coverage.inspection || []).join("~"))}만 반영. 이력 미확인은 잠재 합계와 회색 막대에 넣지 않습니다.</div>` : `<div class="chart" id="modAge"></div>`}</div>`}
       <div class="card ${POT_V2 ? "span-12" : "span-7"}"><div class="card-head"><div><h2>제조사별 ${seg === "RM" ? "RM" : MOD_NAME} 실적과 점유율 ${demoTag}</h2>
         <div class="desc">${p.label} · ${seg === "RM" ? "RM 전체" : K_MODE ? `M kit${MK_NOTE} 기준 (T kit은 기준일 추정 물량이라 기간 실적에 없음)` : T_UNVERIFIED ? `M kit${MK_NOTE} 기준 (통합 MOD 점유율은 T kit 확인 전까지 확인 필요)` : "MOD = M kit + T kit"} 기준 · 제조사는 설치 제조사</div></div>
         <div class="tools"><div class="seg">${["RM", "MOD"].map((k) => `<button data-modseg="${k}" class="${seg === k ? "on" : ""}">${k === "MOD" ? MOD_NAME : k}</button>`).join("")}</div></div></div>
         <div id="modTable"></div></div>
-      ${POT_V2 ? "" : `<div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~23년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~23년차 3단계 + 24년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
-        ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~23년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>${SEG_VIEW() ? `<div class="note" id="modSegPotCheck"></div>` : ""}`}</div>`}
+      ${POT_V2 ? "" : `<div class="card span-5"><div class="card-head"><div><h2>건물용도별 잠재 RM·MOD ${demoTag} ${ASOF_BADGE}</h2></div><div class="tools">${segBtn()}</div></div><div class="desc">기준일 운행중 · ${POT_SCOPE}${K_MODE ? " · 잠재 추정 15~24년차 3단계 + T kit 추정(회색, 잠재 제외)" : "(MOD 이력 제외) · 15~24년차 3단계 + 25년 이상(회색, 잠재 제외)"}${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div>
+        ${POT_UNVERIFIED ? `<div class="chart tall" id="modBtype" style="display:none"></div><div class="empty"><div class="big">확인 필요</div>이력 없음이 확인된 15~24년차 승강기가 ${fmtNU(cvRows.slice(0, 3).reduce((a, r) => a + r.abs, 0), "대")}입니다.<br>과거 수시검사 이력을 붙이기 전에는 건물용도별 잠재 물량을 그리지 않습니다.</div>` : `<div class="chart tall" id="modBtype"></div>${SEG_VIEW() ? `<div class="note" id="modSegPotCheck"></div>` : ""}`}</div>`}
       ${HAS_SEG ? `<div class="card span-12"><h2>건물용도 세그먼트별 RM 실적 ${demoTag}</h2><div class="desc">${p.label} · 옅은 막대 ${p.cmpLabel} · APT / APT外 / STO / 확인 필요 · 누르면 세그먼트 필터${API_ON ? ` · RM ${API_NOTE}` : ""}</div>
         <div class="chart" id="modSegRm"></div><div class="note" id="modSegRmCheck"></div><div class="note">${SEG_NOTE}</div></div>` : ""}
       ${MC && !POT_UNVERIFIED ? `<div class="card span-12"><div class="card-head"><div><h2>기준일 분류표 · ${POT_V2 ? "적용 추정 · RM 잠재 · MOD 잠재" : "M kit / 잠재 추정 / 확인 필요 / T kit 추정"} ${ASOF_BADGE}</h2>
         <div class="desc">기준일 운행중 · ${POT_SCOPE} · 같은 승강기는 한 분류에만 집계 · 필터를 따릅니다</div></div>
         ${POT_V2 && HAS_CYCLE ? `<div class="tools"><div class="seg">${[["ALL", "NI+RM"], ["NI", "NI"], ["RM", "RM"]].map(([k, l]) => `<button data-potorigin="${k}" class="${local.potOrigin === k ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}</div><div id="modCls"></div>
-        <div class="note">${POT_V2 ? `적격 수시 = 검사종류 수시 · 검사일 ${esc(MKIT_FROM)} 이후 기준일까지(그 전 수시는 원본 보존, 판정 미사용) · NI는 최초설치일 당일부터, RM은 교체 설치일 다음 날부터 · RM 교체 전 검사는 이월하지 않음. 만 15~23년 관측 = M kit(잠재 제외), 미관측 = RM·MOD 공통 잠재. 만 24년 이상 관측 = M kit, 미관측 = T kit 추정, 둘 다 RM 전용 잠재(MOD 잠재 제외). RM 잠재 = 공통 + 24년 이상(공통 물량 1회). 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다.` : `관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시(교체 검사)를 빼고 그 뒤 다른 날의 수시만 MOD로 봄. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).`}</div></div>` : ""}`;
+        <div class="note">${POT_V2 ? `적격 수시 = 검사종류 수시 · 검사일 ${esc(MKIT_FROM)} 이후 기준일까지(그 전 수시는 원본 보존, 판정 미사용) · NI는 최초설치일 당일부터, RM은 교체 설치일 다음 날부터 · RM 교체 전 검사는 이월하지 않음. 만 15~24년 관측 = M kit(잠재 제외), 미관측 = RM·MOD 공통 잠재. 만 25년 이상 관측 = M kit, 미관측 = T kit 추정, 둘 다 RM 전용 잠재(MOD 잠재 제외). RM 잠재 = 공통 + 25년 이상(공통 물량 1회). 실제 8대 안전부품 교체 여부와 법령·부칙 개별 적용 범위는 확인 필요. 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다.` : `관측창 = max(설치일자, 2018-01-01) ~ 기준일, 검사종류 = 수시. RM은 설치일 당일 수시(교체 검사)를 빼고 그 뒤 다른 날의 수시만 MOD로 봄. RM 교체 전 검사는 이월하지 않음. 확인 필요 = 2017년에 만 15년이 된 미관측분(공개 파일 이전 공백). 공개 이력 미관측은 설치주기 전체 부재 입증이 아닙니다(입증 0대).`}</div></div>` : ""}`;
 
     const months = Array.from({ length: 12 }, (_, i) => ymIndex[ymKey(S.year, i + 1)]);
     const avail = months.filter((v) => v !== undefined);
@@ -937,11 +962,11 @@
       { key: "age", label: "만 경과연수", left: true, fmt: (v, r) => `<span class="swatch" style="background:${r.gray ? "#C3CAD1" : CHART_COLORS[CHART_LABELS.indexOf(v)] || "transparent"}"></span>${esc(v)}` },
       { key: "target", label: "대상", fmt: fmtN }, { key: "rm", label: "그중 RM", fmt: fmtN }, { key: "m", label: "M kit", fmt: fmtN },
       { key: "pot", label: POT_V2 ? "공통 잠재(미관측)" : "잠재 추정", fmt: fmtN }, { key: "chk", label: "확인 필요", fmt: fmtN }, { key: "k", label: "T kit 추정", fmt: fmtN },
-      { key: "o24", label: POT_V2 ? "24년+ M kit" : "24년+ 수시 관측", fmt: fmtN }].concat(POT_V2 ? [{ key: "rmPot", label: "RM 잠재", fmt: fmtN }, { key: "modPot", label: "MOD 잠재", fmt: fmtN }] : []), mcRows, { total: mcTotal });
+      { key: "o24", label: POT_V2 ? "25년+ M kit" : "25년+ 수시 관측", fmt: fmtN }].concat(POT_V2 ? [{ key: "rmPot", label: "RM 잠재", fmt: fmtN }, { key: "modPot", label: "MOD 잠재", fmt: fmtN }] : []), mcRows, { total: mcTotal });
     if (document.getElementById("modAge")) chart("modAge", {
       tooltip: { trigger: "axis", formatter: (a) => {
         const i = a[0].dataIndex, v = chartV[i];
-        const head = i === 3 ? (K_MODE ? `${K_LABEL} ${tipN(v)} · 잠재 제외` : `4차 정밀검사 미통과 ${tipN(v)} · 법정 조치 기한(24년) 경과, 잠재 제외`)
+        const head = i === 3 ? (K_MODE ? `${K_LABEL} ${tipN(v)} · 잠재 제외` : `4차 정밀검사 미통과 ${tipN(v)} · 법정 조치 기한(25년) 경과, 잠재 제외`)
           : `잠재 ${tipN(v)} · 잠재 대상의 ${pot ? ((v / pot) * 100).toFixed(1) + "%" : "계산 불가"}`;
         return `<b>${CHART_LABELS[i]}</b><br>${head}`; } },
       xAxis: { type: "category", data: CHART_LABELS, axisLabel: { ...axisLabel, interval: 0, fontSize: 12 } },
@@ -971,7 +996,7 @@
         const common = POT_BANDS.reduce((a, k) => a + (tot.get(k) || 0), 0), only = tot.get(OVER_BAND) || 0;
         const sumC = rows.reduce((a, r) => a + r.v.slice(0, 3).reduce((x, y) => x + y, 0), 0), sumO = rows.reduce((a, r) => a + r.v[3], 0);
         const okC = !segV2 || sumC === common, okO = !segV2 || sumO === only;
-        document.getElementById(`modPot${o}Check`).innerHTML = `공통 잠재 ${fmtNU(common, "대")} (${POT_LABELS.map((l, j) => `${l.replace("년차", "")} ${fmtN(tot.get(POT_BANDS[j]) || 0)}`).join(" · ")}) · RM 전용(24년 이상) ${fmtNU(only, "대")} · RM 잠재 ${fmtNU(common + only, "대")} · MOD 잠재 ${fmtNU(common, "대")}`
+        document.getElementById(`modPot${o}Check`).innerHTML = `공통 잠재 ${fmtNU(common, "대")} (${POT_LABELS.map((l, j) => `${l.replace("년차", "")} ${fmtN(tot.get(POT_BANDS[j]) || 0)}`).join(" · ")}) · RM 전용(25년 이상) ${fmtNU(only, "대")} · RM 잠재 ${fmtNU(common + only, "대")} · MOD 잠재 ${fmtNU(common, "대")}`
           + (segV2 ? `<br><span class="${okC && okO ? "" : "calc-na"}">검산: 세그먼트 합 공통 ${fmtN(sumC)} · RM 전용 ${fmtN(sumO)}${okC && okO ? " 일치" : " 불일치"}</span>` : " · 상세 용도는 상위 12개만 표시");
         chart(`modPot${o}`, {
           tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (arr) => { const r = rows[arr[0].dataIndex]; const c = r.v.slice(0, 3).reduce((x, y) => x + y, 0);
@@ -979,7 +1004,7 @@
           legend: { top: 0, itemGap: 8, textStyle: { fontSize: 11 } },
           grid: { left: 8, right: 20, top: 40, bottom: 8, containLabel: true },
           xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: rows.map((r) => r.n), axisLabel: { color: "#18232D" } },
-          series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? "24년 이상 · RM 전용 잠재" : `${l.replace("년차", "년")} · 공통`, type: "bar", stack: "pot", barMaxWidth: 22, itemStyle: { color: CHART_COLORS[j] },
+          series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? "25년 이상 · RM 전용 잠재" : `${l.replace("년차", "년")} · 공통`, type: "bar", stack: "pot", barMaxWidth: 22, itemStyle: { color: CHART_COLORS[j] },
             data: rows.map((r) => r.v[j]) })),
         }, (e) => setState({ [dim]: rows[e.dataIndex].i }));
       });
@@ -994,15 +1019,15 @@
     if (segV) {
       const potSeg = new Map(btv.map((r) => [r.i, r.v.slice(0, 3).reduce((x, y) => x + y, 0)]));
       const overSeg = new Map(btv.map((r) => [r.i, r.v[3]]));
-      document.getElementById("modSegPotCheck").innerHTML = `검산 · 잠재 15~23년차: ${segCheck(potSeg, pot)}<br>${K_MODE ? "T kit 추정" : "24년 이상"}(잠재 제외): ${segCheck(overSeg, over)}<br>${SEG_NOTE}`;
+      document.getElementById("modSegPotCheck").innerHTML = `검산 · 잠재 15~24년차: ${segCheck(potSeg, pot)}<br>${K_MODE ? "T kit 추정" : "25년 이상"}(잠재 제외): ${segCheck(overSeg, over)}<br>${SEG_NOTE}`;
     }
     chart("modBtype", {
       tooltip: { trigger: "axis", formatter: (arr) => { const r = btv[arr[0].dataIndex]; const t = r.v.slice(0, 3).reduce((x, y) => x + y, 0);
-        return `<b>${r.n}</b> · 잠재 합계 ${tipN(t)} (24년 이상 제외)<br>` + arr.map((a) => `${a.marker}${a.seriesName} ${tipN(a.value)}`).join("<br>"); } },
+        return `<b>${r.n}</b> · 잠재 합계 ${tipN(t)} (25년 이상 제외)<br>` + arr.map((a) => `${a.marker}${a.seriesName} ${tipN(a.value)}`).join("<br>"); } },
       legend: { top: 0, itemGap: 8, textStyle: { fontSize: 11 } },
       grid: { left: 8, right: 20, top: 56, bottom: 8, containLabel: true },
       xAxis: { type: "value", axisLabel, splitLine }, yAxis: { type: "category", data: btv.map((r) => r.n), axisLabel: { color: "#18232D" } },
-      series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? (K_MODE ? "T kit 추정 (잠재 제외)" : "24년 이상 4차 미통과 (잠재 제외)") : l, type: "bar", stack: "pot", barMaxWidth: 18, itemStyle: { color: CHART_COLORS[j] },
+      series: CHART_LABELS.map((l, j) => ({ name: j === 3 ? (K_MODE ? "T kit 추정 (잠재 제외)" : "25년 이상 4차 미통과 (잠재 제외)") : l, type: "bar", stack: "pot", barMaxWidth: 18, itemStyle: { color: CHART_COLORS[j] },
         data: btv.map((r) => r.v[j]) })),
     }, (e) => setState({ [bdim]: btv[e.dataIndex].i }));
   }
@@ -1126,13 +1151,13 @@
   }
 
   // ---------- 페이지: Segment (V0.6 · APT / APT外 / STO와 STO 조건 분석) ----------
-  // 지표: 운행 대수(기준일 스냅샷) · NI · RM · M kit(월별 이벤트, 기간 필터) · RM·MOD 공통 잠재(기준일, 15~23년)
-  const SEG_METRICS = [["run", "운행 대수"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"], ["POT", "공통 잠재 15~23년"]];
+  // 지표: 운행 대수(기준일 스냅샷) · NI · RM · M kit(월별 이벤트, 기간 필터) · RM·MOD 공통 잠재(기준일, 15~24년)
+  const SEG_METRICS = [["run", "운행 대수"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"], ["POT", "공통 잠재 15~24년"]];
   const METRIC_BASIS = {
     run: () => `기준일 ${META.data_as_of || ""} 운행중 · 기간 필터 미적용`,
     NI: (p) => `${p.label} · 설치월`, RM: (p) => `${p.label} · 교체 설치월`,
     MOD_M: (p) => `${p.label} · 첫 적격 수시검사월 · 제조사 = 설치 제조사`,
-    POT: () => `기준일 ${META.data_as_of || ""} · ${POT_SCOPE} · 적격 수시 미관측 15~23년 · 기간 필터 미적용`,
+    POT: () => `기준일 ${META.data_as_of || ""} · ${POT_SCOPE} · 적격 수시 미관측 15~24년 · 기간 필터 미적용`,
   };
   // metric 값을 group 열별 Map으로 (group = [] 이면 숫자). 기간 자료가 없으면 null
   function metricAgg(metric, group, extra, months) {
@@ -1180,7 +1205,7 @@
         ${kpi(`${fsTag} NI · ${MODE_LABEL[S.mode]}`, fmtN(fsNi), "대", `NI 전체의 ${fmtPct(share(fsNi, tot.NI))} · ${p.cmpLabel} ${fmtYoY(growth(fsNi, fsNiP))}`)}
         ${kpi(`${fsTag} RM · ${MODE_LABEL[S.mode]}`, fmtN(g("RM", focusSeg, cur)), "대", `RM 전체의 ${fmtPct(share(g("RM", focusSeg, cur), tot.RM))} · ${p.cmpLabel} ${fmtYoY(growth(g("RM", focusSeg, cur), g("RM", focusSeg, prv)))}`)}
         ${kpi(`${fsTag} M kit · ${MODE_LABEL[S.mode]}`, fmtN(g("MOD_M", focusSeg, cur)), "대", `M kit 전체의 ${fmtPct(share(g("MOD_M", focusSeg, cur), tot.MOD_M))} · ${p.cmpLabel} ${fmtYoY(growth(g("MOD_M", focusSeg, cur), g("MOD_M", focusSeg, prv)))}`)}
-        ${kpi(`${fsTag} 공통 잠재 (15~23년)`, fmtN(g("POT", focusSeg, cur)), "대", `잠재 전체의 ${fmtPct(share(g("POT", focusSeg, cur), tot.POT))} · 기준일`)}
+        ${kpi(`${fsTag} 공통 잠재 (15~24년)`, fmtN(g("POT", focusSeg, cur)), "대", `잠재 전체의 ${fmtPct(share(g("POT", focusSeg, cur), tot.POT))} · 기준일`)}
         ${kpi(`${DIMS.maker[fm]} ${fsTag} NI M/S`, fmtPct(fmSh), "", `분모 = ${fsName} NI 전체 · ${p.cmpLabel} 대비 ${fmtPp(ppDiff(fmSh, fmShP))}`)}
       </div>
       <div class="card span-12"><h2>세그먼트별 시장 규모 ${demoTag}</h2>
@@ -1249,7 +1274,7 @@
       }));
       const maxV = Math.max(1, ...data.map((d) => (d.value[2] === "-" ? 0 : d.value[2])));
       document.getElementById("sgMatrixCheck").innerHTML = mx === null ? "선택 기간에 이 지표 자료가 없습니다 —" :
-        `검산 · 칸 합계 ${fmtN(sum)} ${sum === mTot ? "=" : "≠"} 같은 필터 전체 ${fmtN(mTot)}${sum === mTot ? "" : ' <span class="calc-na">불일치</span>'} · STO 규칙 칸 합계 ${fmtN(BU_STO.reduce((a, u) => a + SP_STO.reduce((x, s) => x + ((mx.get(`${u}|${s}`)) || 0), 0), 0))}대`;
+        `검산 · 칸 합계 ${fmtN(sum)} ${sum === mTot ? "=" : "≠"} 같은 필터 전체 ${fmtN(mTot)}${sum === mTot ? "" : ' <span class="calc-na">불일치</span>'} · STO 규칙 칸 합계 ${fmtN(BU_STO.reduce((a, u) => a + SP_STO.reduce((x, s) => x + ((mx.get(`${u}|${s}`)) || 0), 0), 0))}대${SEG_OVR ? ` · STO에는 속도 미상 개별 지정 ${fmtN(SEG_OVR)}대(운행 기준)가 따로 포함됨(규칙 칸 밖)` : ""}`;
       chart("sgMatrix", {
         tooltip: { formatter: (x) => `건물당 호기수 ${esc(DIMS.bunits[x.value[1]])} · 정격속도 ${esc(DIMS.speed[x.value[0]])}<br>${x.value[2] === "-" ? "데이터 없음" : tipN(x.value[2]) + " · 전체의 " + (mTot ? ((x.value[2] / mTot) * 100).toFixed(1) + "%" : "—")}` },
         grid: { left: 8, right: 16, top: 8, bottom: 50, containLabel: true },
@@ -1279,7 +1304,7 @@
         { key: "m", label: "지표", left: true }, { key: "sim", label: "사용자 조건(대)", fmt: fmtN }, { key: "simSh", label: "비중", fmt: (v) => fmtPct(v) },
         { key: "sto", label: "STO 규칙(대)", fmt: fmtN }, { key: "stoSh", label: "비중", fmt: (v) => fmtPct(v) },
         { key: "diff", label: "차이(대)", fmt: (v) => (v === null ? NA : (v > 0 ? "+" : "") + v.toLocaleString("ko-KR")) },
-      ], simRows) + `<div class="note">비중 분모 = 같은 필터의 지표 전체 · 사용자 조건 = 호기수 ≤ ${SIM_UNITS.find((x) => x[2] === su)[1].replace(" (STO 규칙)", "")}, 속도 ≤ ${SIM_SPEEDS.find((x) => x[2] === ss)[1].replace(" (STO 규칙)", "")}, 층수 ≤ ${SIM_FLOORS.find((x) => x[2] === sf)[1]} · 운행·잠재는 기준일, NI·RM·M kit는 ${esc(p.label)}</div>`;
+      ], simRows) + `<div class="note">비중 분모 = 같은 필터의 지표 전체 · 사용자 조건 = 호기수 ≤ ${SIM_UNITS.find((x) => x[2] === su)[1].replace(" (STO 규칙)", "")}, 속도 ≤ ${SIM_SPEEDS.find((x) => x[2] === ss)[1].replace(" (STO 규칙)", "")}, 층수 ≤ ${SIM_FLOORS.find((x) => x[2] === sf)[1]} · 운행·잠재는 기준일, NI·RM·M kit는 ${esc(p.label)}${SEG_OVR ? ` · STO 세그먼트에는 정격속도 미상이라 규칙 칸 밖인 개별 지정 ${fmtN(SEG_OVR)}대가 포함되어, 같은 조건이어도 차이가 생길 수 있음` : ""}</div>`;
       EXTRA_CSV.sgSim = { name: "sto_condition_compare", title: "사용자 조건(가정) vs STO 규칙", rows: simRows,
         cols: [{ label: "지표", key: "m" }, { label: "사용자 조건(대)", csv: (r) => csvNum(r.sim) }, { label: "사용자 조건 비중(%)", csv: (r) => csvPct(r.simSh) },
           { label: "STO 규칙(대)", csv: (r) => csvNum(r.sto) }, { label: "STO 비중(%)", csv: (r) => csvPct(r.stoSh) }, { label: "전체(대)", csv: (r) => csvNum(r.tot) }] };
@@ -1373,7 +1398,7 @@
     el.innerHTML = `
       <div class="card span-12"><h2>제조사 순위 ${demoTag}</h2><div class="desc">${p.label} · NI 실적 순 · 점유율 분모 = 각 지표의 같은 필터 시장 전체(제조사 선택과 무관, 기타·미상 포함) · 행을 누르면 제조사 선택 · "미상"은 제조사명 미확인 건 · 익명 제조사 표기는 원천 그대로</div>
         <div id="cpTable"></div>
-        <div class="note">지표 기준 · NI·RM은 설치월 기준${API_ON ? `이며 ${API_RANGE}은 설치정보 API 수집분입니다` : "입니다"}. M kit는 현 설치 주기의 첫 적격 수시검사 관측월 기준${IAPI_ON ? `이며 ${API_RANGE}은 안전검사이력 API 수집분입니다` : "입니다"}. 운행과 만 15~23년 공통 잠재는 설치 스냅샷 기준일(${META.data_as_of || ""}) 현재 대수입니다. 월별 제공 범위 밖은 ‘—’로 표시합니다.<br>M kit의 제조사 집계는 승강기 설치 제조사 기준입니다. 키트 공급사는 확인 필요입니다. · 공통 잠재 구성비 = 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율</div>
+        <div class="note">지표 기준 · NI·RM은 설치월 기준${API_ON ? `이며 ${API_RANGE}은 설치정보 API 수집분입니다` : "입니다"}. M kit는 현 설치 주기의 첫 적격 수시검사 관측월 기준${IAPI_ON ? `이며 ${API_RANGE}은 안전검사이력 API 수집분입니다` : "입니다"}. 운행과 만 15~24년 공통 잠재는 설치 스냅샷 기준일(${META.data_as_of || ""}) 현재 대수입니다. 월별 제공 범위 밖은 ‘—’로 표시합니다.<br>M kit의 제조사 집계는 승강기 설치 제조사 기준입니다. 키트 공급사는 확인 필요입니다. · 공통 잠재 구성비 = 같은 기준일·필터의 공통 잠재 전체에서 해당 설치 제조사가 차지하는 비율</div>
         <div class="note" id="cpTotCheck">검산 (Top ${DIMS.maker.length - 2} + 기타 + 미상 = 전체): ${cpChk}</div></div>
       <div class="card span-12"><div class="card-head"><div><h2>건물용도 × 제조사 ${SEG_METRICS.find((x) => x[0] === cpm)[1]} 점유율 ${demoTag}</h2><div class="desc">${METRIC_BASIS[cpm](p)} · 각 행(${SEG_VIEW() ? "세그먼트" : "건물용도"})의 합계 = 100%${SEG_VIEW() ? " · APT / APT外 / STO / 확인 필요" : ""}</div></div>
         <div class="tools"><div class="seg">${SEG_METRICS.map(([k, l]) => `<button data-local="cpMetric|${k}" class="${cpm === k ? "on" : ""}">${l}</button>`).join("")}</div> ${segBtn()}</div></div>
@@ -1381,7 +1406,7 @@
       <div class="card span-12"><h2>분기별 NI 점유율 추이 ${demoTag}</h2><div class="desc">최근 8개 분기 · 주요 4개사 · *는 자료가 일부 월만 있는 분기</div>
         <div class="chart tall" id="cpTrend"></div></div>
       ${HAS_SEG && MC ? `<div class="card span-12"><h2>건물용도 세그먼트별 잠재 RM·MOD × 설치 제조사 ${demoTag}</h2>
-        <div class="desc">기준일 운행중 · ${POT_SCOPE} · ${POT_V2 ? "RM·MOD 공통 잠재 15~23년(적격 수시 미관측)" : "잠재 추정 15~23년차(공개 이력 수시 미관측)"} · 막대 = 설치 제조사 누적, 오른쪽 수치 = 세그먼트 잠재 합계 · ${POT_V2 ? "24년 이상 RM 전용 잠재는 넣지 않음" : "T kit 추정(24년 이상)은 잠재 제외라 넣지 않음"} · 누르면 세그먼트·제조사 필터</div>
+        <div class="desc">기준일 운행중 · ${POT_SCOPE} · ${POT_V2 ? "RM·MOD 공통 잠재 15~24년(적격 수시 미관측)" : "잠재 추정 15~24년차(공개 이력 수시 미관측)"} · 막대 = 설치 제조사 누적, 오른쪽 수치 = 세그먼트 잠재 합계 · ${POT_V2 ? "25년 이상 RM 전용 잠재는 넣지 않음" : "T kit 추정(25년 이상)은 잠재 제외라 넣지 않음"} · 누르면 세그먼트·제조사 필터</div>
         <div class="chart" id="cpSegPot"></div><div class="note" id="cpSegPotCheck"></div><div class="note">${SEG_NOTE}</div></div>` : ""}`;
     const cols = [
       { key: "rank", label: "순위" },
@@ -1421,7 +1446,7 @@
         inRange: { color: ["#F4F6F8", "#9FD3CE", "#007D75", "#123C3A"] }, textStyle: { color: "#84909C", fontSize: 11 }, formatter: (v) => Math.round(v) + "%" },
       series: [{ type: "heatmap", data: heat, label: { show: true, fontSize: 10.5, formatter: (x) => (x.value[2] === "-" ? "—" : x.value[2]) } }],
     }, (e) => setState({ [hdim]: e.value[1], maker: e.value[0] }));
-    // 세그먼트별 잠재 RM·MOD × 설치 제조사 (잠재 추정 15~23년차만)
+    // 세그먼트별 잠재 RM·MOD × 설치 제조사 (잠재 추정 15~24년차만)
     if (HAS_SEG && MC) {
       const pm = new Map();
       agg(BASE, { flt: potFlt({ mclass: MC.POT }), group: ["bseg", "maker", POT_AGE] }).forEach((v, key) => {
@@ -1430,7 +1455,7 @@
       const segTot = new Map(SEG_ORDER.map((b) => [b, DIMS.maker.reduce((a, _, m) => a + (pm.get(`${b}|${m}`) || 0), 0)]));
       const potAgeAll = agg(BASE, { flt: potFlt({ mclass: MC.POT }), group: [POT_AGE] });
       const potAll = POT_BANDS.reduce((a, k) => a + (potAgeAll.get(k) || 0), 0);
-      document.getElementById("cpSegPotCheck").innerHTML = `검산 · 잠재 15~23년차: ${segCheck(segTot, potAll)}`;
+      document.getElementById("cpSegPotCheck").innerHTML = `검산 · 잠재 15~24년차: ${segCheck(segTot, potAll)}`;
       chart("cpSegPot", {
         tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (arr) => { const b = segRows[arr[0].dataIndex]; const t = segTot.get(b) || 0;
           return `<b>${esc(DIMS.bseg[b])}</b> · 잠재 ${tipN(t)}<br>` + arr.filter((a) => a.value).map((a) => `${a.marker}${a.seriesName} ${tipN(a.value)} · ${t ? ((a.value / t) * 100).toFixed(1) + "%" : "—"}`).join("<br>"); } },
@@ -1622,6 +1647,386 @@
         { label: "잠정·보류 사유", csv: (s) => (s.held ? s.text : s.caution || "") }] };
   }
 
+  // ---------- 페이지: Regional Analysis (V0.9 · 시도 단계구분도 + 순위표 + 호버 세그먼트 제조사 구성 + 클릭 상세 팝업) ----------
+  // 정의서 docs/V0.9_REGIONAL_SPEC.md. 숫자는 다른 화면과 같은 metricAgg·baseFlt·potFlt·evSum·evBy로 계산하고, 시도만 표준 교차표(metadata.region_standard)로 묶는다.
+  // 지도·순위표는 전역 시도 선택과 무관하게 모든 시도를 보여 준다(선택 시도는 강조). 다른 필터(세그먼트 포함)는 그대로 적용.
+  const RSTD = META.region_standard || null;
+  const GEO = window.EMI_GEO || null;
+  const HAS_MAP = !!(RSTD && GEO && typeof echarts !== "undefined" && echarts.registerMap);
+  if (HAS_MAP) echarts.registerMap("KR_SIDO", GEO);
+  const RG = HAS_MAP ? RSTD.regions.map((r, k) => Object.assign({}, r, { ord: k })) : [];
+  const RG_OF_IDX = {};
+  RG.forEach((r, k) => r.src_idx.forEach((i) => (RG_OF_IDX[i] = k)));
+  const RG_KEY = Object.fromEntries(RG.map((r, k) => [r.key, k]));
+  const RG_UNMAPPED = HAS_MAP ? RSTD.unmapped_label : "시도 확인 필요";
+  const RG_MIN = 300;  // 시도·세그먼트별 제조사/Service 비율 표시 최소 분모 (정의서 3절)
+  const ALLRG = { region: null };
+  const RG_METRICS = [["run", "운행 대수"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"], ["OLD", "노후 비중 15년+"], ["POT", "공통 잠재 15~24년"], ["MS", "선택 제조사 점유율"]];
+  const RG_BASIS = [["run", "운행"], ["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]];
+  const RG_PAL = ["#E1F1EF", "#B3DBD5", "#6FBCB1", "#007D75", "#123C3A"];
+  const RG_ZERO = "#F7F9FA", RG_GRAY = "#D5DCE2";
+  // 경기 무게중심이 서울 위에 떨어져 이름이 겹친다 → 경기 이름만 남동쪽으로 옮긴다 (픽셀)
+  const RG_LABEL_OFFSET = { "경기": [22, 38], "인천": [-14, 0] };
+  // 고정 구간 (아래 경계 포함·위 경계 제외). 실적은 대/제공월(월평균), 비율은 0 초과부터
+  const RG_BINS = {
+    run: { th: [1, 10000, 30000, 60000, 120000], lab: ["1~9,999", "10,000~29,999", "30,000~59,999", "60,000~119,999", "120,000 이상"], unit: "대" },
+    POT: { th: [1, 1000, 5000, 10000, 20000], lab: ["1~999", "1,000~4,999", "5,000~9,999", "10,000~19,999", "20,000 이상"], unit: "대" },
+    ev: { th: [0, 100, 250, 500, 1000], lab: ["0 초과~100 미만", "100~249", "250~499", "500~999", "1,000 이상"], unit: "대/제공월" },
+    pct: { th: [0, 0.10, 0.20, 0.35, 0.50], lab: ["10% 미만", "10~20% 미만", "20~35% 미만", "35~50% 미만", "50% 이상"], unit: "" },
+  };
+  const rgBinsOf = (m) => (m === "run" ? RG_BINS.run : m === "POT" ? RG_BINS.POT : ["NI", "RM", "MOD_M"].includes(m) ? RG_BINS.ev : RG_BINS.pct);
+  function rgColor(m, v) {
+    if (v === null || v === undefined || Number.isNaN(v)) return RG_GRAY;
+    if (v === 0) return RG_ZERO;
+    const th = rgBinsOf(m).th; let k = -1;
+    th.forEach((t, i) => { if (i === 0 ? v > 0 && v >= t : v >= t) k = i; });
+    return k < 0 ? RG_PAL[0] : RG_PAL[k];
+  }
+  const rgDark = (c) => c === RG_PAL[3] || c === RG_PAL[4];
+  function rgShade(hex) {  // 호버: 밝은 칸은 어둡게, 어두운 칸은 밝게 (명도 변화)
+    const n = parseInt(hex.slice(1), 16); const rgb = [n >> 16, (n >> 8) & 255, n & 255];
+    const lum = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000;
+    const f = lum > 140 ? (x) => Math.round(x * 0.78) : (x) => Math.round(x + (255 - x) * 0.3);
+    return "#" + rgb.map((x) => f(x).toString(16).padStart(2, "0")).join("");
+  }
+  const mkShort = (n) => String(n).replace(/\(주\)|\(유\)|주식회사/g, "").replace(/엘리베이터코리아|엘리베이터/g, "").trim() || n;
+  // 원본 region 인덱스별 Map → 표준 시도 배열 + 시도 확인 필요
+  function rgFold(m) {
+    if (m === null || m === undefined) return null;
+    const arr = RG.map(() => 0); let unk = 0;
+    m.forEach((v, i) => { const k = RG_OF_IDX[+i]; if (k === undefined) unk += v; else arr[k] += v; });
+    return { arr, unk, total: arr.reduce((a, b) => a + b, 0) + unk };
+  }
+  // 한 표준 시도에 원본 인덱스가 여럿이면 값을 합친다 (숫자 또는 Map). 하나라도 null(기간 자료 없음)이면 null
+  function rgSum(k, f) {
+    let out = 0, isMap = false, isNull = false;
+    RG[k].src_idx.forEach((i) => {
+      const v = f({ region: i });
+      if (v === null || v === undefined) { isNull = true; return; }
+      if (v instanceof Map) { if (!isMap) { out = new Map(); isMap = true; } v.forEach((n, key) => out.set(key, (out.get(key) || 0) + n)); }
+      else out += v;
+    });
+    return isNull ? null : out;
+  }
+  const AGE_DIM = HAS_CYCLE ? "cycle_age" : "age";
+  const OLD_IDX = ["15~17년", "18~20년", "21~24년", "25년 이상"].map((x) => DIMS[AGE_DIM].indexOf(x));
+  const AGE_UNK = DIMS[AGE_DIM].indexOf("미상");
+  const inApiM = (kind, months) => !!months && (kind === "MOD_M" ? IAPI_ON : API_ON) && months.some((i) => i >= API_FROM);
+  const MK_FIRST = META.event_coverage && META.event_coverage.MOD_M ? ymIndex[META.event_coverage.MOD_M[0]] : undefined;
+
+  function rgCompute(p) {
+    const fm = focusMaker();
+    const ev = (m) => rgFold(metricAgg(m, ["region"], ALLRG, p.cur));
+    const d = { run: rgFold(metricAgg("run", ["region"], ALLRG)), NI: ev("NI"), RM: ev("RM"), MOD_M: ev("MOD_M"),
+      POT: MC ? rgFold(metricAgg("POT", ["region"], ALLRG)) : null, fm };
+    // 노후 비중 = 현 설치 주기 만 15년+ ÷ 연차 확인 가능한 운행 (연차 미상은 따로)
+    const old = { num: RG.map(() => 0), den: RG.map(() => 0), unk: RG.map(() => 0), xNum: 0, xDen: 0, xUnk: 0 };
+    agg(BASE, { flt: baseFlt(ALLRG), group: ["region", AGE_DIM] }).forEach((v, key) => {
+      const [r, a] = key.split("|").map(Number); const k = RG_OF_IDX[r];
+      if (a === AGE_UNK) { if (k === undefined) old.xUnk += v; else old.unk[k] += v; return; }
+      const o = OLD_IDX.includes(a) ? v : 0;
+      if (k === undefined) { old.xDen += v; old.xNum += o; } else { old.den[k] += v; old.num[k] += o; }
+    });
+    d.OLD = old;
+    // 선택 제조사 점유율: 분자 = 선택 제조사, 분모 = 같은 시도·지표·기간·필터 전체(기타·미상 포함)
+    const b = local.rgBasis || "run";
+    const tot = d[b];
+    const num = rgFold(metricAgg(b, ["region"], { region: null, maker: fm }, p.cur));
+    d.MS = tot && num ? { num: num.arr, den: tot.arr, xNum: num.unk, xDen: tot.unk, basis: b } : null;
+    // 툴팁 구성 기준: 지도 지표가 운행·NI·RM·M kit면 그 지표, 선택 제조사 점유율이면 그 기준, 노후·잠재는 운행
+    const m = local.rgMetric || "run";
+    d.tipBasis = ["run", "NI", "RM", "MOD_M"].includes(m) ? m : m === "MS" ? b : "run";
+    const tm = metricAgg(d.tipBasis, ["region", "bseg", "maker"], { region: null, bseg: null }, p.cur);
+    d.tip = RG.map(() => new Map());
+    if (tm) tm.forEach((v, key) => { const [r, s, mk] = key.split("|"); const k = RG_OF_IDX[+r]; if (k === undefined) return;
+      const t = d.tip[k]; t.set(`${s}|${mk}`, (t.get(`${s}|${mk}`) || 0) + v); t.set(`${s}|T`, (t.get(`${s}|T`) || 0) + v); });
+    d.tipNull = tm === null;
+    return d;
+  }
+  // 지도 지표의 시도 값: {v: 색칠 값, n: 표시 수(대수 또는 비율), num, den, st: ok|zero|na|held}
+  function rgVal(d, m, k, p) {
+    if (["run", "POT"].includes(m)) {
+      if (!d[m]) return { v: null, n: null, st: "na" };
+      const n = k === null ? d[m].unk : d[m].arr[k]; return { v: n, n, st: n ? "ok" : "zero" };
+    }
+    if (["NI", "RM", "MOD_M"].includes(m)) {
+      if (!d[m]) return { v: null, n: null, st: "na" };
+      const n = k === null ? d[m].unk : d[m].arr[k]; return { v: n / p.cur.length, n, st: n ? "ok" : "zero" };
+    }
+    if (m === "OLD") {
+      const num = k === null ? d.OLD.xNum : d.OLD.num[k], den = k === null ? d.OLD.xDen : d.OLD.den[k], unk = k === null ? d.OLD.xUnk : d.OLD.unk[k];
+      if (!den) return { v: null, n: null, num, den, unk, st: "calc" };
+      return { v: num / den, n: num / den, num, den, unk, st: num ? "ok" : "zero" };
+    }
+    if (!d.MS) return { v: null, n: null, st: "na" };
+    const num = k === null ? d.MS.xNum : d.MS.num[k], den = k === null ? d.MS.xDen : d.MS.den[k];
+    if (!den) return { v: null, n: null, num, den, st: "calc" };
+    if (den < RG_MIN) return { v: null, n: null, num, den, st: "held" };
+    return { v: num / den, n: num / den, num, den, st: num ? "ok" : "zero" };
+  }
+  const RG_ST = { na: "자료 미제공", calc: "계산 불가 (분모 0)", held: `표본 ${RG_MIN}대 미만 · 비율 보류` };
+  function rgFmt(m, x) {
+    if (x.st === "na") return NA;
+    if (x.st === "calc") return CALC_NA("분모가 0");
+    if (x.st === "held") return `<span class="calc-na" title="${RG_ST.held}">보류</span>`;
+    return ["OLD", "MS"].includes(m) ? fmtPct(x.n) : fmtNU(x.n, "대");
+  }
+  const rgFmtTxt = (m, x) => (x.st in RG_ST ? RG_ST[x.st] : ["OLD", "MS"].includes(m) ? fmtPctTxt(x.n) : Number(x.n).toLocaleString("ko-KR") + "대");
+  const rgMetricLabel = (m, d) => (m === "MS" ? `${DIMS.maker[d.fm]} 점유율 · ${RG_BASIS.find((x) => x[0] === (local.rgBasis || "run"))[1]} 기준` : RG_METRICS.find((x) => x[0] === m)[1]);
+  function rgBasisText(m, p) {
+    if (m === "run") return `기준일 ${META.data_as_of || ""} 운행중`;
+    if (m === "POT") return `기준일 ${META.data_as_of || ""} · ${POT_SCOPE} · 적격 수시 미관측 15~24년`;
+    if (m === "OLD") return `기준일 운행중 · ${HAS_CYCLE ? "현 설치 주기(NI 최초설치일·RM 교체 설치일)" : "설치"} 기준 만 15년 이상 ÷ 연차 확인 가능 대수`;
+    const b = m === "MS" ? local.rgBasis || "run" : m;
+    if (b === "run") return `기준일 ${META.data_as_of || ""} 운행중 · 분모 = 시도 운행 전체`;
+    return `${p.label} · 제공 ${p.cur.length}개월${m === "MS" ? " · 분모 = 시도 전체" : ""}`;
+  }
+  const rgProv = (m, p) => { const b = m === "MS" ? local.rgBasis || "run" : m; return ["NI", "RM", "MOD_M"].includes(b) && inApiM(b, p.cur); };
+
+  // 툴팁: 세그먼트(APT·APT外·STO) 각 행 = 그 세그먼트 안 제조사 구성(Top 8 + 기타 + 미상). 세그먼트 선택은 강조만
+  function rgSegMix(k, d) {
+    const t = d.tip[k];
+    const segs = SEG_ORDER.filter((b) => b !== SEG_CHK);
+    const rows = segs.map((b) => {
+      const tot = t.get(`${b}|T`) || 0;
+      const mk = DIMS.maker.map((n, i) => ({ n, i, v: t.get(`${b}|${i}`) || 0 }));
+      let body;
+      if (d.tipNull) body = '<span class="na">자료 미제공</span>';
+      else if (!tot) body = '<span class="na">0대</span>';
+      else if (tot < RG_MIN) body = `<span class="calc-na">표본 ${RG_MIN}대 미만 · 비율 보류</span>`;
+      else {
+        const top = mk.filter((x) => x.v).sort((a, b2) => b2.v - a.v);
+        const sel = S.maker !== null ? mk[S.maker] : null;
+        const names = top.slice(0, 3); if (sel && !names.includes(sel)) names.push(sel);
+        body = `<div class="rg-bar">${mk.filter((x) => x.v).map((x) => `<span style="width:${(x.v / tot) * 100}%;background:${mkColor(x.n)};${S.maker !== null && S.maker !== x.i ? "opacity:.35" : ""}"></span>`).join("")}</div>` +
+          `<div class="rg-mk">${names.map((x) => `<span class="${S.maker === x.i ? "sel" : ""}"><i style="background:${mkColor(x.n)}"></i>${esc(mkShort(x.n))} ${((x.v / tot) * 100).toFixed(1)}%</span>`).join("")}</div>`;
+      }
+      return `<div class="rg-seg ${S.bseg === b ? "focus" : ""}"><div class="rg-seg-h"><b>${esc(DIMS.bseg[b])}</b><span>${d.tipNull ? "—" : fmtNU(tot, "대")}</span></div>${body}</div>`;
+    }).join("");
+    const chk = SEG_CHK >= 0 ? t.get(`${SEG_CHK}|T`) || 0 : 0;
+    return rows + (SEG_CHK >= 0 && !d.tipNull ? `<div class="rg-tip-foot">세그먼트 확인 필요 ${fmtN(chk)}대 (시도 합계에는 포함)</div>` : "");
+  }
+  function rgTip(k, d, m, p) {
+    const r = RG[k], x = rgVal(d, m, k, p);
+    const basisName = RG_BASIS.find((z) => z[0] === d.tipBasis)[1];
+    const extra = m === "OLD" && x.den !== undefined ? ` · ${fmtN(x.num)}/${fmtN(x.den)}대 · 연차 미상 ${fmtN(x.unk)}` :
+      m === "MS" && x.den !== undefined ? ` · ${fmtN(x.num)}/${fmtN(x.den)}대` : ["NI", "RM", "MOD_M"].includes(m) && x.st !== "na" ? ` · 월평균 ${(x.v).toFixed(1)}대` : "";
+    return `<div class="rg-tip"><div class="rg-tip-h"><b>${esc(r.name)}</b>${rgProv(m, p) ? ' <span class="sig-prov">잠정</span>' : ""}</div>
+      <div class="rg-tip-v">${esc(rgMetricLabel(m, d))} <b>${rgFmtTxt(m, x)}</b>${extra}</div>
+      <div class="rg-tip-b">${esc(rgBasisText(m, p))}</div>
+      <div class="rg-tip-s">세그먼트별 ${basisName} 제조사 구성${["OLD", "POT"].includes(m) ? " (운행 제조사 구성)" : ""} · 분모 = 그 세그먼트 전체(기타·미상 포함)</div>
+      ${rgSegMix(k, d)}<div class="rg-tip-foot">클릭하면 ${esc(r.key)} 상세</div></div>`;
+  }
+
+  function pageRegional(el) {
+    if (!HAS_MAP) { pageSoon(el, "regional"); return; }
+    const p = period();
+    const m = local.rgMetric || "run";
+    const d = rgCompute(p);
+    const vals = RG.map((_, k) => rgVal(d, m, k, p));
+    const unk = rgVal(d, m, null, p);
+    const bins = rgBinsOf(m);
+    const order = RG.map((_, k) => k).sort((a, b) => {
+      const x = vals[a].v, y = vals[b].v; const nx = x === null || x === undefined || Number.isNaN(x), ny = y === null || y === undefined || Number.isNaN(y);
+      if (nx !== ny) return nx ? 1 : -1; if (!nx && y !== x) return y - x; return a - b; });
+    const rank = {}; order.forEach((k, i) => (rank[k] = vals[k].v === null || vals[k].v === undefined ? null : i + 1));
+    const isCount = ["run", "NI", "RM", "MOD_M", "POT"].includes(m);
+    const natCount = isCount && d[m] ? d[m].total : null;
+    const natDirect = isCount ? metricAgg(m, [], ALLRG, p.cur) : null;
+    const selK = S.region !== null ? RG_OF_IDX[S.region] : undefined;
+    const prov = rgProv(m, p);
+    const held = vals.filter((x) => x.st === "held").length;
+    const topK = order[0];
+    const unkCounts = [["운행", d.run], ["NI", d.NI], ["RM", d.RM], ["M kit", d.MOD_M], ["공통 잠재", d.POT]].map(([l, x]) => `${l} ${x ? fmtN(x.unk) : "—"}`).join(" · ");
+    el.innerHTML = `
+      <div class="kpis">
+        ${kpi("지도 지표", `<span style="font-size:${m === "MS" ? 16 : 20}px">${esc(rgMetricLabel(m, d))}</span>`, "", esc(rgBasisText(m, p)))}
+        ${kpi(isCount ? "전국 합계" : "전국 값", isCount ? fmtN(natCount) : rgFmt(m, rgValNat(d, m)), isCount ? "대" : "", `${RG.length}개 시도 + ${esc(RG_UNMAPPED)}${["NI", "RM", "MOD_M"].includes(m) ? ` · 제공 ${p.cur.length}개월` : ""}`)}
+        ${kpi("1위 시도", topK !== undefined && rank[topK] ? esc(RG[topK].key) : NA, "", topK !== undefined && rank[topK] ? rgFmt(m, vals[topK]) : "")}
+        ${kpi(esc(RG_UNMAPPED), fmtN(isCount ? (d[m] ? d[m].unk : null) : unk.den ?? null), "대", `지도 밖 · 전국 분모에 포함 · ${esc((RSTD.unmapped_labels || []).join(", ") || "원본 라벨 없음")}`)}
+        ${m === "MS" ? kpi("비율 보류 시도", fmtN(held), "곳", `분모 ${RG_MIN}대 미만`) : ""}
+      </div>
+      <div class="card span-7"><div class="card-head"><div><h2>시도별 ${esc(rgMetricLabel(m, d))} ${demoTag}${prov ? ' <span class="sig-prov" title="당기에 API 수집 월 포함 · 추후 변경 가능">잠정</span>' : ""}</h2>
+        <div class="desc">${esc(rgBasisText(m, p))} · 마우스를 올리면 세그먼트별 제조사 구성, 누르면 시도 상세 · ${HAS_SEG && S.bseg !== null ? `세그먼트 필터(${esc(DIMS.bseg[S.bseg])}) 적용` : "세그먼트 전체"}${S.region !== null ? ` · 전역 시도 선택(${esc(DIMS.region[S.region])})은 강조만` : ""}</div></div>
+        <div class="tools">${S.region !== null && selK !== undefined ? `<button class="btn" data-rg="${selK}">선택 시도 상세</button>` : ""}</div></div>
+        <div class="seg rg-metrics">${RG_METRICS.map(([k, l]) => `<button data-local="rgMetric|${k}" class="${m === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        ${m === "MS" ? `<div class="seg rg-metrics">${RG_BASIS.map(([k, l]) => `<button data-local="rgBasis|${k}" class="${(local.rgBasis || "run") === k ? "on" : ""}">${l} 기준</button>`).join("")}</div>
+          <div class="note" style="margin-top:4px">${S.maker === null ? `제조사 필터가 비어 있어 기본 강조 제조사(${esc(DIMS.maker[d.fm])})를 보여 줍니다. 다른 제조사는 상단 '제조사·업체'에서 고르세요.` : `선택 제조사 ${esc(DIMS.maker[d.fm])}`}</div>` : ""}
+        <div class="chart rg-map" id="rgMap" role="img" aria-label="시도별 ${esc(rgMetricLabel(m, d))} 지도"></div>
+        <div class="rg-legend">${bins.lab.map((l, i) => `<span><i style="background:${RG_PAL[i]}"></i>${l}${i === 0 && bins.unit ? "" : ""}</span>`).join("")}
+          <span><i style="background:${RG_ZERO};border:1px solid #D5DCE2"></i>0</span><span><i style="background:${RG_GRAY}"></i>${m === "MS" ? `미제공·계산 불가·${RG_MIN}대 미만 보류` : m === "OLD" ? "계산 불가" : "자료 미제공"}</span>
+          ${bins.unit ? `<span class="u">단위 ${bins.unit}</span>` : ""}</div>
+        <div class="note" id="rgCheck"></div>
+        <div class="note">경계: Natural Earth 1:10m Admin 1 (Public Domain, <a href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noopener">이용 조건</a>) · 2026-12 고정 사본 · 좌표 약 100m 단순화 · 전남광주는 광주·전남 경계를 합친 통합특별시(2026-07-01 출범) · 시도명은 현행 명칭으로 매핑 · 통계 시각화용이며 최신 고시 경계와 차이가 있을 수 있음</div></div>
+      <div class="card span-5"><div class="card-head"><div><h2>시도 순위</h2><div class="desc">지도와 같은 값 · 내림차순, 동률은 시도 코드 순, 미제공은 마지막 · 행을 누르거나 Enter로 상세</div></div>
+        <div class="tools"><button class="btn" id="rgCsvBtn" data-dl="rgAll">전 지표 CSV</button></div></div>
+        <div class="table-wrap"><table class="data rg-rank" id="tRg"><thead><tr><th>순위</th><th class="l">시도</th><th>${esc(RG_METRICS.find((x) => x[0] === m)[1])}</th><th>${isCount ? "전국 비중" : "분자 / 분모"}</th></tr></thead><tbody>
+        ${order.map((k) => `<tr class="clickable ${selK === k ? "focus" : ""}" data-rg="${k}" tabindex="0" aria-label="${esc(RG[k].name)} 상세 열기"><td>${rank[k] || "—"}</td><td class="l"><span class="swatch" style="background:${rgColor(m, vals[k].v)};border:1px solid #D5DCE2"></span>${esc(RG[k].key)}</td><td>${rgFmt(m, vals[k])}</td>
+          <td>${isCount ? fmtPct(share(vals[k].n, natCount)) : vals[k].den !== undefined ? `${fmtN(vals[k].num)} / ${fmtN(vals[k].den)}` : NA}</td></tr>`).join("")}
+        <tr class="total"><td></td><td class="l">${esc(RG_UNMAPPED)}</td><td>${isCount ? fmtN(unk.n) : unk.den !== undefined ? fmtN(unk.den) + "대" : NA}</td><td>${isCount ? fmtPct(share(unk.n, natCount)) : ""}</td></tr>
+        </tbody></table></div>
+        ${["NI", "RM", "MOD_M"].includes(m) ? `<div class="note">색 구간은 월평균(대/제공월), 표 값은 ${esc(p.label)} 합계 · 같은 지표의 시도별 제공월은 같음${m === "MOD_M" ? " · M kit 제조사 = 설치 제조사(키트 공급사는 확인 필요)" : ""}</div>` : ""}
+        ${m === "OLD" ? `<div class="note">연차 미상(판정 불가 등)은 분모에서 빼고 상세 팝업에 따로 표시</div>` : ""}</div>
+      <div class="card span-12"><h2>시도 표준 교차표 · ${esc(RG_UNMAPPED)} 진단</h2>
+        <div class="desc">원본 시도 라벨(큐브 region 인덱스) → 표준 시도·코드·경계 키 · 정확 일치만 사용(부분 문자열 검색 안 함) · ${esc(RG_UNMAPPED)} = 매핑되지 않은 라벨, 지도 밖에서 집계하고 전국 분모에 포함 · 현재 ${esc(RG_UNMAPPED)}: ${unkCounts}</div>
+        ${tableHtml("tRgStd", [{ key: "code", label: "코드", fmt: (v) => (v ? esc(v) : CHECK("공표 코드 확인 필요")) }, { key: "name", label: "표준 시도", left: true }, { key: "key", label: "약칭", left: true },
+          { key: "src", label: "원본 라벨", left: true }, { key: "bk", label: "경계 키", left: true }, { key: "run", label: "운행(대)", fmt: fmtN },
+          { key: "note", label: "비고", left: true, fmt: (v) => `<span style="color:#4A5763;white-space:normal;display:inline-block;max-width:420px">${esc(v)}</span>` }],
+          RG.map((r, k) => ({ code: r.code, name: r.name, key: r.key, src: r.src_labels.join(", ") || "—", bk: r.boundary_keys.join(" + "), run: d.run ? d.run.arr[k] : null, note: r.note })))}
+        <div class="note">경계 원천 ${esc(RSTD.boundary.name || "")} · ${esc(RSTD.boundary.repo || "")} @ ${esc(String(RSTD.boundary.commit || "").slice(0, 7))} · 원본 sha256 ${esc(String(RSTD.boundary.sha256_full_file || "").slice(0, 12))}… · 내장 파일 sha256 ${esc(String(RSTD.boundary.sha256_vendor_file || "").slice(0, 12))}… · ${esc(RSTD.boundary.processing || "")} · 라이선스 ${esc(RSTD.boundary.license || "")}</div></div>`;
+    // 검산: 시도 합 + 시도 확인 필요 = 전국 (같은 조건으로 따로 집계한 값과 비교)
+    const chk = [["운행", d.run, metricAgg("run", [], ALLRG)], ["NI", d.NI, metricAgg("NI", [], ALLRG, p.cur)], ["RM", d.RM, metricAgg("RM", [], ALLRG, p.cur)],
+      ["M kit", d.MOD_M, metricAgg("MOD_M", [], ALLRG, p.cur)], ["공통 잠재", d.POT, MC ? metricAgg("POT", [], ALLRG) : null]].map(([l, x, t]) => {
+      if (!x || t === null) return `${l} —`;
+      const s = x.arr.reduce((a, b) => a + b, 0);
+      return x.total === t ? `${l} ${fmtN(s)} + ${fmtN(x.unk)} = ${fmtN(t)} 일치` : `<span class="calc-na">${l} ${fmtN(s)} + ${fmtN(x.unk)} ≠ ${fmtN(t)}</span>`; });
+    document.getElementById("rgCheck").innerHTML = `검산 (${RG.length}개 시도 + ${esc(RG_UNMAPPED)} = 전국): ${chk.join(" · ")}${isCount && natDirect !== null && natCount !== natDirect ? ' <span class="calc-na">지도 지표 불일치</span>' : ""}`;
+    chart("rgMap", {
+      tooltip: { trigger: "item", confine: true, enterable: false, backgroundColor: "#fff", borderColor: "#D5DCE2", padding: 10,
+        extraCssText: "max-width:340px;white-space:normal;box-shadow:0 4px 14px rgba(0,0,0,.12)",
+        formatter: (x) => (RG_KEY[x.name] === undefined ? "" : rgTip(RG_KEY[x.name], d, m, p)) },
+      series: [{ type: "map", map: "KR_SIDO", roam: false, aspectScale: 0.82, layoutCenter: ["50%", "50%"], layoutSize: "96%", selectedMode: false,
+        label: { show: true, fontSize: 10.5 },
+        itemStyle: { borderColor: "#FFFFFF", borderWidth: 1 },
+        emphasis: { label: { show: true, fontWeight: "bold" }, itemStyle: { borderColor: "#18232D", borderWidth: 2 } },
+        data: RG.map((r, k) => { const c = rgColor(m, vals[k].v); return { name: r.key, value: vals[k].v,
+          itemStyle: { areaColor: c, borderColor: selK === k ? "#D08C3C" : "#FFFFFF", borderWidth: selK === k ? 3 : 1 },
+          label: Object.assign({ color: rgDark(c) ? "#FFFFFF" : "#18232D" }, RG_LABEL_OFFSET[r.key] ? { offset: RG_LABEL_OFFSET[r.key] } : {}),
+          emphasis: { itemStyle: { areaColor: rgShade(c) }, label: { color: rgDark(rgShade(c)) || rgDark(c) ? "#FFFFFF" : "#18232D" } } }; }) }],
+    }, (e) => { const k = RG_KEY[e.name]; if (k !== undefined) rgOpen(k, document.getElementById("rgMap")); });
+    // CSV: 시도 × 전 지표 (지도 지표와 무관하게 같은 조건)
+    const all = RG.map((r, k) => rgRow(d, k, p)).concat([rgRow(d, null, p)]);
+    EXTRA_CSV.rgAll = { name: "regional_all_metrics", title: `Regional Analysis 시도별 지표 (${p.label} · 운행·노후·잠재는 기준일 ${META.data_as_of || ""})`, rows: all,
+      cols: [{ label: "코드", key: "code" }, { label: "시도", key: "name" }, { label: "운행(대)", csv: (r) => csvNum(r.run) }, { label: "운행 전국 비중(%)", csv: (r) => csvPct(r.runSh) },
+        { label: `NI(대) ${p.label}`, csv: (r) => csvNum(r.NI) }, { label: "RM(대)", csv: (r) => csvNum(r.RM) }, { label: "M kit(대)", csv: (r) => csvNum(r.MOD_M) },
+        { label: "제공 월 수", csv: () => p.cur.length }, { label: "잠정(API 월 포함)", csv: () => (inApiM("NI", p.cur) ? "Y" : "N") },
+        { label: "노후 15년+(대)", csv: (r) => csvNum(r.oldN) }, { label: "연차 확인 운행(대)", csv: (r) => csvNum(r.oldD) }, { label: "노후 비중(%)", csv: (r) => csvPct(r.old) }, { label: "연차 미상(대)", csv: (r) => csvNum(r.oldU) },
+        { label: "공통 잠재 15~24년(대)", csv: (r) => csvNum(r.POT) },
+        { label: `${DIMS.maker[d.fm]} 점유율 분자(${RG_BASIS.find((x) => x[0] === (local.rgBasis || "run"))[1]})`, csv: (r) => csvNum(r.msN) }, { label: "점유율 분모", csv: (r) => csvNum(r.msD) },
+        { label: "점유율(%)", csv: (r) => (r.msSt === "held" ? `보류(${RG_MIN}대 미만)` : csvPct(r.ms)) }] };
+    CSV = { name: "regional_rank", title: `시도 순위 · ${rgMetricLabel(m, d)} (${rgBasisText(m, p)})`, rows: order.map((k) => ({ k, rank: rank[k], x: vals[k] })).concat([{ k: null, rank: null, x: unk }]),
+      cols: [{ label: "순위", csv: (r) => csvNum(r.rank) }, { label: "코드", csv: (r) => (r.k === null ? "" : RG[r.k].code || "확인 필요") }, { label: "시도", csv: (r) => (r.k === null ? RG_UNMAPPED : RG[r.k].name) },
+        { label: isCount ? "대수" : "비율(%)", csv: (r) => (r.x.st in RG_ST ? RG_ST[r.x.st] : isCount ? r.x.n : csvPct(r.x.n)) },
+        { label: isCount ? "전국 비중(%)" : "분자", csv: (r) => (isCount ? csvPct(share(r.x.n, natCount)) : csvNum(r.x.num)) },
+        { label: isCount ? "제공 월 수" : "분모", csv: (r) => (isCount ? (["NI", "RM", "MOD_M"].includes(m) ? p.cur.length : "") : csvNum(r.x.den)) }] };
+  }
+  function rgValNat(d, m) {
+    if (m === "OLD") { const n = d.OLD.num.reduce((a, b) => a + b, 0) + d.OLD.xNum, den = d.OLD.den.reduce((a, b) => a + b, 0) + d.OLD.xDen; return den ? { st: "ok", n: n / den } : { st: "calc" }; }
+    if (!d.MS) return { st: "na" };
+    const n = d.MS.num.reduce((a, b) => a + b, 0) + d.MS.xNum, den = d.MS.den.reduce((a, b) => a + b, 0) + d.MS.xDen; return den ? { st: "ok", n: n / den } : { st: "calc" };
+  }
+  function rgRow(d, k, p) {
+    const pick = (x) => (x ? (k === null ? x.unk : x.arr[k]) : null);
+    const ms = rgVal(d, "MS", k, p), od = rgVal(d, "OLD", k, p);
+    return { code: k === null ? "" : RG[k].code || "확인 필요", name: k === null ? RG_UNMAPPED : RG[k].name, run: pick(d.run), runSh: share(pick(d.run), d.run ? d.run.total : null),
+      NI: pick(d.NI), RM: pick(d.RM), MOD_M: pick(d.MOD_M), POT: pick(d.POT), oldN: od.num, oldD: od.den, oldU: od.unk, old: od.st === "calc" ? NaN : od.n,
+      msN: ms.num ?? null, msD: ms.den ?? null, ms: ms.st === "calc" ? NaN : ms.n, msSt: ms.st };
+  }
+
+  // ---------- 시도 상세 팝업 ----------
+  let rgOpener = null;
+  function rgClose(restore) {
+    const box = document.getElementById("rgModal"); if (!box) return;
+    box.remove(); document.body.classList.remove("modal-open");
+    if (restore && rgOpener && document.body.contains(rgOpener)) rgOpener.focus();
+    rgOpener = null;
+  }
+  function rgOpen(k, opener) {
+    rgClose(false);
+    rgOpener = opener || document.activeElement;
+    charts.forEach((c) => c.dispatchAction({ type: "hideTip" }));  // 터치로 연 경우 지도 툴팁이 팝업 위에 남지 않게
+    const box = document.createElement("div");
+    box.id = "rgModal"; box.className = "rg-modal";
+    box.innerHTML = `<div class="rg-dialog" role="dialog" aria-modal="true" aria-labelledby="rgModalTitle" tabindex="-1">${rgDetail(k)}</div>`;
+    document.body.appendChild(box); document.body.classList.add("modal-open");
+    box.querySelector(".rg-close").focus();
+  }
+  function rgDetail(k) {
+    const r = RG[k], p = period();
+    const one = (f) => rgSum(k, f);
+    // 2) 기준일 운행·전국 비중·노후·세그먼트
+    const run = one((x) => agg(BASE, { flt: baseFlt(x) }));
+    const runNat = agg(BASE, { flt: baseFlt(ALLRG) });
+    const ages = one((x) => agg(BASE, { flt: baseFlt(x), group: [AGE_DIM] }));
+    let oldN = 0, oldD = 0, oldU = 0; ages.forEach((v, a) => { if (+a === AGE_UNK) oldU += v; else { oldD += v; if (OLD_IDX.includes(+a)) oldN += v; } });
+    const segs = HAS_SEG ? one((x) => agg(BASE, { flt: baseFlt(x), group: ["bseg"] })) : null;
+    // 3) 연도별 실적 + 선택 기간 비교
+    const KS = [["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]];
+    const years = [...new Set(MONTHS.map((x) => +x.slice(0, 4)))];
+    const yr = {};
+    KS.forEach(([kk]) => {
+      const byYm = one((x) => agg(EV, { flt: Object.assign(evFlt(), x), kind: [KIND[kk]], group: ["ym"] }));
+      yr[kk] = years.map((y) => {
+        const ms = MONTHS.map((mm, i) => [mm, i]).filter(([mm, i]) => +mm.slice(0, 4) === y && covered(KIND[kk], i)).map(([, i]) => i);
+        if (!ms.length) return null;
+        return { v: ms.reduce((a, i) => a + (byYm.get(i) || 0), 0), n: ms.length, part: ms.length < 12 || (kk === "MOD_M" && ms.includes(MK_FIRST)) };
+      });
+    });
+    const cmpRows = rgCmpRows(k, p);
+    // 4) 공통 잠재 15~24년 (NI 기반 / RM 기반) + 25년 이상 RM 전용
+    let pot = null, over = null;
+    if (MC) {
+      pot = one((x) => agg(BASE, { flt: potFlt(Object.assign({ mclass: MC.POT }, x)), group: ["origin", POT_AGE] }));
+      // 25년 이상 RM 전용 (potFlt는 경과연수 필터를 덮어쓰므로 구간별로 묶은 뒤 25년 이상만 꺼낸다)
+      if (POT_V2) { over = 0; [MC.K, MC.OBS24].forEach((c) => { over += one((x) => agg(BASE, { flt: potFlt(Object.assign({ mclass: c }, x)), group: [POT_AGE] })).get(OVER_BAND) || 0; }); }
+    }
+    const potCell = (o, b) => (pot ? pot.get(`${o}|${b}`) || 0 : null);
+    // 5) Service 업체 점유율 (분모 = 시도 운행 전체)
+    const mt = one((x) => agg(BASE, { flt: baseFlt(x), group: ["maint"] }));
+    const svc = DIMS.maint.map((n, i) => ({ n, i, v: mt.get(i) || 0 })).sort((a, b) => (["기타", "미상"].includes(a.n) - ["기타", "미상"].includes(b.n)) || b.v - a.v);
+    const svcSum = svc.reduce((a, x) => a + x.v, 0);
+    // 툴팁과 같은 세그먼트별 제조사 구성 (운행 기준)
+    const dTip = { tip: [new Map()], tipNull: false };
+    one((x) => agg(BASE, { flt: baseFlt(Object.assign({ bseg: null }, x)), group: ["bseg", "maker"] })).forEach((v, key) => {
+      const [s] = key.split("|"); dTip.tip[0].set(key, v); dTip.tip[0].set(`${s}|T`, (dTip.tip[0].get(`${s}|T`) || 0) + v); });
+    const mixHtml = rgSegMixWith(dTip);
+    const filt = conditionText().split(" / ").filter((x) => !/^지역|^기간|^비교/.test(x)).filter((x) => !/: 전체$/.test(x));
+    const anyProv = cmpRows.some((x) => x.prov);
+    const link = (page, l) => `<button class="btn"${sigGo({ page, patch: { year: S.year, month: S.month, mode: S.mode, compare: S.compare, region: r.src_idx[0] } })}>${l}</button>`;
+    const pctOr = (n, den) => (den === 0 ? CALC_NA("분모 0") : den < RG_MIN ? `<span class="calc-na" title="표본 ${RG_MIN}대 미만">보류</span>` : fmtPct(n / den));
+    return `
+      <div class="rg-dh"><div><h2 id="rgModalTitle">${esc(r.name)} <span class="rg-code">${r.code ? "코드 " + esc(r.code) : "코드 확인 필요"}</span></h2>
+        <div class="desc">기준일 ${esc(META.data_as_of || "—")} · 실적 기간 ${esc(p.label)} vs ${esc(p.cmpLabel)} · 필터 ${filt.length ? esc(filt.join(" / ")) : "없음"}${r.src_labels.length > 1 ? ` · 원본 라벨 ${esc(r.src_labels.join("+"))} 합산` : ""}
+          ${anyProv ? ` · <span class="sig-prov">잠정</span> ${esc(API_NOTE)}` : ""}</div></div>
+        <button class="icon-btn rg-close" data-rgclose="1" aria-label="닫기">✕</button></div>
+      <div class="rg-sec"><h3>기준일 운행 ${ASOF_BADGE}</h3>
+        <div class="rg-kv"><div><span>운행 대수</span><b>${fmtNU(run, "대")}</b></div><div><span>전국 대비</span><b>${fmtPct(share(run, runNat))}</b><em>전국 ${fmtN(runNat)}대(${esc(RG_UNMAPPED)} 포함)</em></div>
+          <div><span>노후 비중 15년+</span><b>${fmtPct(share(oldN, oldD))}</b><em>${fmtN(oldN)} / ${fmtN(oldD)}대 · 연차 미상 ${fmtN(oldU)}대</em></div>
+          ${HAS_SEG ? SEG_ORDER.map((b) => `<div><span><i class="swatch" style="background:${SEG_COLORS[DIMS.bseg[b]] || "#999"}"></i>${esc(DIMS.bseg[b])}</span><b>${fmtNU(segs.get(b) || 0, "대")}</b><em>${fmtPct(share(segs.get(b) || 0, run))}</em></div>`).join("") : ""}</div>
+        ${HAS_SEG ? `<div class="rg-mixwrap"><div class="rg-tip-s">세그먼트별 운행 제조사 구성 · 분모 = 그 세그먼트 전체(기타·미상 포함)</div>${mixHtml}</div>` : ""}</div>
+      <div class="rg-sec"><h3>NI · RM · M kit 실적</h3>
+        ${tableHtml("tRgCmp", [{ key: "l", label: "지표", left: true }, { key: "cur", label: esc(p.label), fmt: fmtN }, { key: "prv", label: esc(p.cmpLabel), fmt: (v, x) => (x.hold ? '<span class="sig-prov">보류</span>' : fmtN(v)) },
+          { key: "diff", label: "차이(대)", fmt: (v) => (v === null ? NA : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toLocaleString("ko-KR")}</span>`) },
+          { key: "g", label: "변화율", fmt: fmtYoY }, { key: "prov", label: "상태", fmt: (v, x) => (x.hold ? "M kit 2019-03 부분 월 · 비교 보류" : v ? '<span class="sig-prov">잠정</span>' : "확정") }], cmpRows)}
+        <div class="table-wrap"><table class="data rg-years"><thead><tr><th class="l">연도</th>${years.map((y) => `<th>${y}</th>`).join("")}</tr></thead><tbody>
+          ${KS.map(([kk, l]) => `<tr><td class="l">${l}</td>${yr[kk].map((c) => `<td>${c === null ? NA : `${fmtN(c.v)}${c.part ? `<sup title="제공 ${c.n}개월${kk === "MOD_M" && c.part && c.n === 12 ? " · 첫 달 부분 월" : ""}">*</sup>` : ""}`}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <div class="note">*는 일부 월만 있는 연도(같은 연도 안 비교만 의미) · 0은 실적 0, —는 자료 미제공 · NI·RM은 설치월, M kit는 첫 적격 수시검사 관측월 · M kit 제조사 = 설치 제조사이며 키트 공급사는 확인 필요${API_ON ? ` · ${esc(API_NOTE)}` : ""}</div></div>
+      <div class="rg-sec"><h3>RM·MOD 공통 잠재 15~24년 ${ASOF_BADGE}</h3>
+        ${pot ? tableHtml("tRgPot", [{ key: "o", label: "기반", left: true }].concat(POT_BANDS.map((b, j) => ({ key: "b" + j, label: POT_LABELS[j], fmt: fmtN }))).concat([{ key: "t", label: "합계", fmt: fmtN }]),
+          [["NI 기반 (최초설치일)", ORIGIN_NI], ["RM 기반 (교체 설치일)", ORIGIN_RM]].map(([l, o]) => { const row = { o: l }; let t = 0; POT_BANDS.forEach((b, j) => { row["b" + j] = potCell(o, b); t += row["b" + j]; }); row.t = t; return row; }),
+          { total: (() => { const row = { o: "공통 잠재 합계" }; let t = 0; POT_BANDS.forEach((b, j) => { row["b" + j] = potCell(ORIGIN_NI, b) + potCell(ORIGIN_RM, b); t += row["b" + j]; }); row.t = t; return row; })() })
+          + (over !== null ? `<div class="note">25년 이상 RM 전용 잠재(M kit·T kit 적용 추정) ${fmtNU(over, "대")} · 공통 잠재 합계에 넣지 않음</div>` : "")
+          : `<div class="note">${CHECK("잠재 분류 자료 없음")}</div>`}</div>
+      <div class="rg-sec"><h3>Service 유지관리 업체 ${ASOF_BADGE}</h3>
+        ${run < RG_MIN ? `<div class="note"><span class="calc-na">운행 ${fmtN(run)}대 · 표본 ${RG_MIN}대 미만 · 비율 보류</span></div>` : ""}
+        ${tableHtml("tRgSvc", [{ key: "n", label: "업체", left: true, fmt: (v) => `<span class="swatch" style="background:${mkColor(v)}"></span>${esc(v)}` }, { key: "v", label: "관리 대수", fmt: fmtN }, { key: "sh", label: "점유율", fmt: (v, x) => pctOr(x.v, run) }],
+          svc.map((x) => ({ n: x.n, v: x.v, sh: null })), { total: { n: "합계", v: svcSum, sh: null } })}
+        <div class="note">전국 Top ${DIMS.maint.length - 2} + 기타 + 미상 차원 재사용 · 분모 = 시도 운행 전체 · 검산 ${svcSum === run ? `합계 ${fmtN(svcSum)} = 운행 ${fmtN(run)} 일치` : `<span class="calc-na">합계 ${fmtN(svcSum)} ≠ 운행 ${fmtN(run)}</span>`} · 지역 업체 순위는 별도 정제 집계 필요</div></div>
+      <div class="rg-sec"><h3>같은 시도·필터로 열기</h3><div class="rg-links">${link("ni", "NI Market")}${link("mod", "RM·MOD Market")}${link("segment", "Segment")}${link("competitor", "Competitor")}${link("service", "Service")}</div>
+        <div class="note">링크는 이 시도를 전역 지역 필터로 걸고 해당 화면을 엽니다.</div></div>`;
+  }
+  function rgSegMixWith(dTip) { return rgSegMix(0, dTip); }
+  // 선택 기간 vs 비교 기간 (Market Signals 지역 신호와 같은 evSum·잠정·M kit 2019-03 보류 규칙)
+  function rgCmpRows(k, p) {
+    return [["NI", "NI"], ["RM", "RM"], ["MOD_M", "M kit"]].map(([kk, l]) => {
+      const cur = rgSum(k, (x) => evSum([KIND[kk]], p.cur, x));
+      const hold = kk === "MOD_M" && MK_FIRST !== undefined && (p.cur.includes(MK_FIRST) || (p.cmp || []).includes(MK_FIRST));
+      const prv = hold ? null : rgSum(k, (x) => evSum([KIND[kk]], p.cmp, x));
+      const prov = inApiM(kk, p.cur) || inApiM(kk, p.cmp);
+      return { key: kk, l, cur, prv, diff: cur === null || prv === null ? null : cur - prv, g: growth(cur, prv), prov, hold };
+    });
+  }
+
   // ---------- 페이지: Data Explorer (미연동) ----------
   const PLANNED_COLUMNS = [
     ["승강기고유번호", "문자형, 선행 0 보존 (0으로 시작 159,654행)"], ["승강기상태", "운행중·휴지·폐지"],
@@ -1688,9 +2093,9 @@
       ${AVL.length ? `<div class="card span-6"><h2>지표별 가용 상태</h2><div class="desc">"확인 필요" 지표는 0으로 표시하지 않습니다</div>
         ${tableHtml("tAvail", [{ key: "k", label: "지표", left: true }, { key: "s", label: "상태", fmt: (v) => `<span class="status-pill ${v === "확정" ? "ok" : "warn"}">${esc(v)}</span>` },
           { key: "b", label: "근거", left: true, fmt: (v) => `<span style="color:#4A5763;white-space:normal;display:inline-block;max-width:340px">${esc(v || "")}</span>` }], AVL)}</div>` : ""}
-      ${DG.length ? `<div class="card span-6"><h2>판정 불가 진단 (T kit 후보)</h2><div class="desc">NI 중 검사일 당시 만 24년 이상 · 그날까지 수시검사 미관측 · 정밀 누적 회차 미확인인 월별 고유 대수. 시장 실적에 더하지 않음</div>
+      ${DG.length ? `<div class="card span-6"><h2>판정 불가 진단 (T kit 후보)</h2><div class="desc">NI 중 검사일 당시 만 25년 이상 · 그날까지 수시검사 미관측 · 정밀 누적 회차 미확인인 월별 고유 대수. 시장 실적에 더하지 않음</div>
         ${tableHtml("tDiag", [{ key: "ym", label: "월", left: true }, { key: "units", label: "진단 대수", fmt: fmtN }, { key: "codes", label: "미결합 조회코드", fmt: fmtN }, { key: "rows", label: "대응 검사 행", fmt: fmtN }], DG)}</div>` : ""}
-      ${H ? `<div class="card span-6"><h2>M kit 최초 관측월 검증 계열</h2><div class="desc">운행중 만 15~23년 코호트 · 2026 상반기 첫 관측 기준(12-14까지의 월별 규칙)과 2018년 이후 첫 관측의 차이 · 이동 = 과거 파일로 앞당겨진 대수, 신규 = 과거 파일에서만 관측 · 2026-12-15부터 월별 실적은 2018년 이후 첫 관측 기준</div>
+      ${H ? `<div class="card span-6"><h2>M kit 최초 관측월 검증 계열</h2><div class="desc">운행중 만 15~24년 코호트 · 2026 상반기 첫 관측 기준(12-14까지의 월별 규칙)과 2018년 이후 첫 관측의 차이 · 이동 = 과거 파일로 앞당겨진 대수, 신규 = 과거 파일에서만 관측 · 2026-12-15부터 월별 실적은 2018년 이후 첫 관측 기준</div>
         ${tableHtml("tMkY", [{ key: "y", label: "최초 관측 연도", left: true }, { key: "nm", label: "NI 이동", fmt: fmtN }, { key: "rmv", label: "RM 이동", fmt: fmtN },
           { key: "nn", label: "NI 신규", fmt: fmtN }, { key: "rn", label: "RM 신규", fmt: fmtN }], MY,
           { total: { y: "합계", nm: MY.reduce((a, r) => a + r.nm, 0), rmv: MY.reduce((a, r) => a + r.rmv, 0), nn: MY.reduce((a, r) => a + r.nn, 0), rn: MY.reduce((a, r) => a + r.rn, 0) } })}</div>
@@ -1720,9 +2125,10 @@
 
   // ---------- 렌더링 ----------
   const RENDER = { overview: pageOverview, ni: pageNi, mod: pageMod, service: pageService, competitor: pageCompetitor,
-    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: (el) => pageSoon(el, "regional"), signals: pageSignals };
+    explorer: pageExplorer, datamgmt: pageDataMgmt, segment: pageSegment, regional: pageRegional, signals: pageSignals };
 
   function render() {
+    rgClose(false);
     charts.splice(0).forEach((c) => c.dispose());
     const pg = PAGES.find((x) => x[0] === S.page) || PAGES[0];
     document.getElementById("pageTitle").textContent = pg[1];
@@ -1754,8 +2160,11 @@
     setState({ [k]: val });
   });
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-go],[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
+    if (e.target.classList && e.target.classList.contains("rg-modal")) { rgClose(true); return; }
+    const t = e.target.closest("[data-rgclose],[data-rg],[data-go],[data-clear],[data-sort],[data-spec],[data-niyear],[data-nidrill],[data-dl],[data-modseg],[data-potorigin],[data-btview],[data-local],[data-kindtog],tr[data-click],#btnReset,#btnCsv,nav a,#menuToggle");
     if (!t) return;
+    if (t.dataset.rgclose) { rgClose(true); return; }
+    if (t.dataset.rg !== undefined) { rgOpen(+t.dataset.rg, t); return; }
     if (t.matches("nav a")) { e.preventDefault(); location.hash = t.dataset.page; document.getElementById("sidebar").classList.remove("open"); return; }
     if (t.id === "menuToggle") { document.getElementById("sidebar").classList.toggle("open"); return; }
     if (t.id === "btnReset") { const page = S.page; S = Object.assign({}, DEFAULT, { page }); local.sort = {}; render(); return; }
@@ -1770,11 +2179,27 @@
     if (t.dataset.potorigin) { local.potOrigin = t.dataset.potorigin; render(); return; }
     if (t.dataset.btview) { local.btView = t.dataset.btview; render(); return; }
     if (t.dataset.local) { const [k, v] = t.dataset.local.split("|"); local[k] = v; render(); return; }
+    if (t.dataset.kindtog) { const [k, v] = t.dataset.kindtog.split("|"); const on = kindSel(k); const nx = on.includes(v) ? on.filter((x) => x !== v) : on.concat([v]);
+      if (nx.length) { local[k] = ["NI", "RM", "MK"].filter((x) => nx.includes(x)).join(","); render(); } return; }
     if (t.dataset.sort) {
       const [id, key] = t.dataset.sort.split("|"); const cur = local.sort[id];
       local.sort[id] = cur && cur.key === key ? { key, asc: !cur.asc } : { key, asc: false }; render(); return;
     }
     if (t.dataset.click) { const patch = JSON.parse(t.dataset.click); if (patch.maker !== undefined && patch.maker === S.maker) patch.maker = null; setState(patch); }
+  });
+  // V0.9 지역 팝업: Escape로 닫고 포커스 복귀, 순위표 행은 Enter·Space로 열기, 팝업 안 Tab 순환
+  document.addEventListener("keydown", (e) => {
+    const box = document.getElementById("rgModal");
+    if (box && e.key === "Escape") { e.preventDefault(); rgClose(true); return; }
+    if (box && e.key === "Tab") {
+      const f = [...box.querySelectorAll("button,[href],[tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled);
+      if (f.length) { const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+      return;
+    }
+    const t = e.target.closest && e.target.closest("tr[data-rg]");
+    if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); rgOpen(+t.dataset.rg, t); }
   });
   window.addEventListener("hashchange", () => {
     const id = location.hash.slice(1);
@@ -1787,5 +2212,5 @@
   if (RENDER[initial]) S.page = initial;
   render();
   // 검수용 노출 (화면 동작에는 사용하지 않음)
-  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; }, signals: computeSignals, signalFacts };
+  window.__EMI = { get state() { return S; }, agg, EV, BASE, period, setState, get csv() { return CSV; }, signals: computeSignals, signalFacts, regional: { RG, MIN: RG_MIN, PAL: RG_PAL, ZERO: RG_ZERO, GRAY: RG_GRAY, compute: rgCompute, val: rgVal, color: rgColor, cmpRows: rgCmpRows, detail: rgDetail, open: rgOpen, close: rgClose } };
 })();

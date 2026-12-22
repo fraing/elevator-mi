@@ -87,7 +87,7 @@
 - 계약 변경안(GPT 합의 전): `docs/CONTRACT_PROPOSAL_V0.7_API_JULY.md`
 - 12-14 저녁 검수 반영: `docs/DATA_CONTRACT.md` V0.7 표시 갱신(GPT 검토 전), 대조·교체 절차·주간 계획 `docs/V0.7_API_JULY_RECONCILIATION.md`. 화면: 상단 기준일(설치 스냅샷 기준일·설치 API 반영 월·검사 이력·API 수집 성공), NI 월별/연도별·RM 월별 카드와 툴팁·Data Management에 7월 원천 표시. availability basis에 API 월 '확정' 의미 추가
 - API 수집 원본: Google Drive "승강기 API 주간 수집"(2026/07/W1~W5), 로컬 data/api_staging·api_export (저장소 제외)
-- 주간 업데이트는 2027-01 이후 Frank가 시기 지정. 구상: 로컬 서버 + [업데이트] 버튼, GitHub 무료(공개)+암호화 페이지
+- 주간 업데이트는 2027-01 이후 Frank가 시기 지정. 구상: 로컬 서버 + [업데이트] 버튼, GitHub 무료(공개). (2026-12-21 Frank: 비밀번호 암호화는 고려하지 않음, 계획에서 제외)
 
 ## 현재 상태 (2026-12-14 오전, Claude) · V0.7 자동수집 1단계 (API 검증 수집기)
 - `scripts/api_collect.py` (표준 라이브러리만): probe(1단계 검증) / collect(7일 창·페이지 끝까지·totalCount 대조·이어받기·겹침 재조회) / normalize(내용 해시 중복 제거, 자연키 충돌·스냅샷 연결률) / status. 안내 `API_COLLECT.md`, PC 배포본 `/mnt/project-files/elevator-mi-api.zip`

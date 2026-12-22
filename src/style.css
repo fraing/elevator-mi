@@ -191,3 +191,68 @@ ul.plain li { margin: 3px 0; }
 @media (max-width: 1100px) { .sig-list.two { grid-template-columns: 1fr; } }
 .sig-prov { font-family: var(--font); font-weight: 400; font-size: 11px; color: #6B4300; background: var(--warn-bg); border-radius: 10px; padding: 0 7px; }
 .sig-basis { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+/* V0.9 Regional Analysis */
+.rg-metrics { flex-wrap: wrap; margin: 2px 6px 6px 0; }
+.chart.rg-map { height: 600px; }
+.rg-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: #4A5763; margin-top: 4px; }
+.rg-legend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.rg-legend .u { color: var(--muted); }
+.rg-rank tbody tr:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rg-tip { font-size: 12px; color: #18232D; line-height: 1.45; }
+.rg-tip-h { font-size: 14px; margin-bottom: 2px; }
+.rg-tip-v b { font-size: 13px; }
+.rg-tip-b, .rg-tip-s, .rg-tip-foot { color: #84909C; font-size: 11px; }
+.rg-tip-s { margin: 6px 0 2px; }
+.rg-seg { padding: 4px 0; border-top: 1px solid #EEF1F3; }
+.rg-seg.focus { background: #F2FAF9; }
+.rg-seg-h { display: flex; justify-content: space-between; gap: 10px; }
+.rg-bar { display: flex; height: 8px; border-radius: 3px; overflow: hidden; background: #EEF1F3; margin: 3px 0; }
+.rg-bar span { display: block; height: 100%; }
+.rg-mk { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; color: #4A5763; }
+.rg-mk span.sel { font-weight: 700; color: #18232D; }
+.rg-mk i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 3px; }
+body.modal-open { overflow: hidden; }
+.rg-modal { position: fixed; inset: 0; background: rgba(18,35,45,.45); z-index: 1000; display: flex; align-items: flex-start; justify-content: center; padding: 4vh 16px; overflow-y: auto; }
+.rg-dialog { background: var(--surface, #fff); border-radius: 12px; width: min(980px, 100%); padding: 18px 22px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.25); outline: none; }
+.rg-dh { display: flex; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.rg-dh h2 { font-family: var(--font-strong); font-size: 19px; margin: 0 0 4px; }
+.rg-dh .desc { color: var(--muted); font-size: 12px; }
+.rg-dh .rg-close { margin-left: auto; }
+.rg-code { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.rg-sec { margin-top: 14px; }
+.rg-sec h3 { font-family: var(--font-strong); font-size: 14px; margin: 0 0 6px; }
+.rg-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.rg-kv > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+.rg-kv span { font-size: 11.5px; color: var(--muted); }
+.rg-kv b { font-family: var(--font-strong); font-size: 18px; }
+.rg-kv em { font-style: normal; font-size: 11px; color: var(--muted); }
+.rg-mixwrap { margin-top: 8px; max-width: 520px; }
+.rg-years td, .rg-years th { font-size: 12px; }
+.rg-links { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 860px) { .chart.rg-map { height: 460px; } .rg-dialog { padding: 14px; } }
+
+/* 잠재시장 기준 (2026-12-22) */
+.pot-criteria { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.pot-criteria .pc-item { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #E3E7EB; border-radius: 8px; padding: 10px 12px; background: #FAFBFC; }
+.pot-criteria .pc-common { border-left: 4px solid #E8590C; }
+.pot-criteria .pc-rm { border-left: 4px solid #8A949E; }
+.pot-criteria .pc-age { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 0 auto; }
+.pot-criteria .pc-chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; }
+.pot-criteria .pc-txt { font-size: 13px; line-height: 1.5; color: #18232D; }
+.pot-criteria.compact .pc-item { padding: 8px 10px; }
+.pot-criteria.compact .pc-txt { font-size: 12.5px; }
+.pot-criteria-card h2 .desc { font-weight: 400; margin-left: 6px; }
+@media (max-width: 760px) { .pot-criteria { grid-template-columns: 1fr; } .pot-criteria .pc-item { flex-direction: column; } }
+.seg button .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; vertical-align: 1px; }
+/* 오버뷰 NI·RM·M kit 다중 선택 (2026-12-22): 켜짐 = 계열 색 채움 + 체크, 꺼짐 = 흰 바탕 + 빈 상자 */
+.kindseg { display: inline-flex; gap: 6px; }
+.kindseg button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font-family: var(--font); font-size: 12px; font-weight: 600;
+  padding: 4px 10px 4px 7px; border-radius: 999px; border: 1.5px solid var(--kc); background: #fff; color: var(--muted); transition: background .12s, color .12s; }
+.kindseg button .kbox { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--kc); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; background: #fff; color: var(--kc); }
+.kindseg button.on { background: var(--kc); color: #fff; }
+.kindseg button.on .kbox { background: #fff; border-color: #fff; color: var(--kc); }
+.kindseg button:not(.on) { opacity: .75; }
+.kindseg button:hover { opacity: 1; box-shadow: 0 0 0 2px rgba(0,0,0,.06); }
+.kindseg button:focus-visible { outline: 2px solid #18232D; outline-offset: 2px; }

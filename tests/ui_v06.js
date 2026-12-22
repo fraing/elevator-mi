@@ -37,7 +37,10 @@ const { chromium } = require('playwright-core');
         out.stoCells = d.filter((x) => x.itemStyle && x.itemStyle.borderWidth).reduce((a, x) => a + (x.value[2] === '-' ? 0 : x.value[2]), 0);
         out.matrixCheck = document.getElementById('sgMatrixCheck').innerText; }
       const sim = [...document.querySelectorAll('#tSim tbody tr')].map((tr) => [...tr.children].map((td) => td.innerText.trim()));
-      out.simEq = sim.every((x) => x[1] === x[3]);
+      // 2026-12-22: STO에는 규칙 칸 밖 개별 지정(속도 미상)이 있어 기본 조건이어도 차이가 0 ~ −개별 지정 대수
+      const ovr = (window.EMI_DATA.metadata.building_segment.overrides || {}).running || 0;
+      const n = (t) => (t === '—' || t === '' ? null : Number(t.replace(/[^0-9-]/g, '')));
+      out.simEq = sim.every((x) => { const a = n(x[1]), b = n(x[3]); return a === b || (a !== null && b !== null && b - a >= 0 && b - a <= ovr); });
       const mk = echarts.getInstanceByDom(document.getElementById('sgMaker'));
       if (mk) { const o = mk.getOption(); out.makerPct = o.yAxis[0].data.map((_, i) => o.series.reduce((a, s) => a + (s.data[i].value || 0), 0));
         out.makerCheck = document.getElementById('sgMakerCheck').innerText; }

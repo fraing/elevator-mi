@@ -16,7 +16,7 @@ python scripts/build_html.py       # dist/market_dashboard.html
 
 ## 구조
 - `src/` 화면 (index.html, style.css, app.js)
-- `vendor/` Apache ECharts 6.1 (Apache-2.0)
+- `vendor/` Apache ECharts 6.1 (Apache-2.0), `vendor/geo/` 시도 경계 Natural Earth (Public Domain, V0.9 Regional)
 - `data/public/` 화면이 읽는 집계 JSON (형식: `docs/DATA_CONTRACT.md`)
 - `scripts/` 데이터 생성·빌드
 - `tests/` 화면 일관성 검사
